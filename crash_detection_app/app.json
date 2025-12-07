@@ -1,31 +1,39 @@
 {
   "expo": {
-    "name": "crash_detection_app",
+    "name": "RideSAFE",
     "slug": "crash_detection_app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/RideSAFE_Logo.png",
     "scheme": "crashdetectionapp",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/images/RideSAFE_Splash.png",
+      "resizeMode": "cover",
+      "backgroundColor": "#1f2937"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "This app uses Bluetooth to connect to your helmet."
+      }
     },
     "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
-      },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "BLUETOOTH_SCAN",
         "BLUETOOTH_CONNECT",
-        "ACCESS_FINE_LOCATION",     // for older Androids scanning
-        "CALL_PHONE"                // only if you want direct auto-call
-      ]
+        "ACCESS_FINE_LOCATION",
+        "CALL_PHONE",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.CALL_PHONE",
+        "android.permission.SEND_SMS"
+      ],
+      "package": "com.anonymous.crash_detection_app"
     },
     "web": {
       "output": "static",
@@ -50,6 +58,12 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "7f996aef-77ff-4edc-b1cc-fed62017c064"
+      }
     }
   }
 }
