@@ -1,3 +1,5 @@
 Helmet Crash Detection PCB-backups/
 Manufacturing Files/
 fp-info-cache
+*.kicad_sch.lck
+*.kicad_pcb.lck
