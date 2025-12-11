@@ -66,6 +66,11 @@
           "gap": 0.2,
           "via_gap": 0.2,
           "width": 0.292
+        },
+        {
+          "gap": 0.2,
+          "via_gap": 0.2,
+          "width": 0.3138
         }
       ],
       "drc_exclusions": [],
@@ -202,10 +207,7 @@
         0.2,
         0.254,
         0.292,
-        0.32,
-        0.38,
-        0.508,
-        0.762
+        0.3138
       ],
       "tuning_pattern_settings": {
         "diff_pair_defaults": {
@@ -245,14 +247,6 @@
         {
           "diameter": 0.6858,
           "drill": 0.3302
-        },
-        {
-          "diameter": 0.8,
-          "drill": 0.4
-        },
-        {
-          "diameter": 0.889,
-          "drill": 0.381
         }
       ],
       "zones_allow_external_fillets": false
