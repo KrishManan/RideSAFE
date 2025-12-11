@@ -3833,16 +3833,16 @@
 		(uuid "3cbb623d-5c81-44e9-82f5-28b249679cfd")
 	)
 	(no_connect
-		(at 232.41 231.14)
-		(uuid "4f6fb1c6-dc27-47a6-977e-00f382ccbdfb")
-	)
-	(no_connect
 		(at 262.89 236.22)
 		(uuid "55098124-accd-45c2-a512-c733fd3a8940")
 	)
 	(no_connect
 		(at 262.89 210.82)
 		(uuid "5c62607a-4266-425a-8241-1065262af8a2")
+	)
+	(no_connect
+		(at 232.41 208.28)
+		(uuid "5c82e487-1fae-4aa2-b30e-cb9e0c7559ae")
 	)
 	(no_connect
 		(at 114.3 220.98)
@@ -4870,16 +4870,6 @@
 	)
 	(wire
 		(pts
-			(xy 226.06 208.28) (xy 232.41 208.28)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "a1096419-d9f9-4631-82f3-d478b1e4d1fd")
-	)
-	(wire
-		(pts
 			(xy 212.09 234.95) (xy 212.09 240.03)
 		)
 		(stroke
@@ -5137,6 +5127,16 @@
 			(type default)
 		)
 		(uuid "ce5517b8-2a0c-4181-869b-512c5fb3e8ab")
+	)
+	(wire
+		(pts
+			(xy 226.06 231.14) (xy 232.41 231.14)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ce91b44b-d83e-48fc-a612-f98927027796")
 	)
 	(wire
 		(pts
@@ -5468,7 +5468,7 @@
 		)
 		(uuid "04db0c04-0f55-4635-b5e6-33ca9e25c62d")
 	)
-	(label "GPIO_3"
+	(label "GPIO_12"
 		(at 116.84 218.44 0)
 		(effects
 			(font
@@ -5697,6 +5697,16 @@
 			(justify right bottom)
 		)
 		(uuid "4c13691a-a770-4941-9df7-b16e6356e4d0")
+	)
+	(label "GPIO_12"
+		(at 226.06 231.14 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4f945eb5-bff7-47bc-b4c1-e6d92f6a97b2")
 	)
 	(label "GPIO_6"
 		(at 317.5 73.66 0)
@@ -6048,16 +6058,6 @@
 		)
 		(uuid "f96b269e-2796-4f82-8cff-eb5f7d9bfed8")
 	)
-	(label "GPIO_3"
-		(at 226.06 208.28 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "fd9b5eb7-57ba-4a01-b50a-63a472c0347f")
-	)
 	(symbol
 		(lib_id "Device:R")
 		(at 334.01 59.69 180)
@@ -6224,7 +6224,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
 			(at 358.902 95.25 90)
 			(effects
 				(font
@@ -7231,7 +7231,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_Wire:SolderWire-0.1sqmm_1x01_D0.4mm_OD1mm"
+		(property "Footprint" "Connector_Wire:SolderWire-0.25sqmm_1x01_D0.65mm_OD1.7mm"
 			(at 287.02 68.58 0)
 			(effects
 				(font
@@ -7364,7 +7364,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
 			(at 358.902 67.31 90)
 			(effects
 				(font
@@ -7707,7 +7707,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Connector_Wire:SolderWire-0.1sqmm_1x01_D0.4mm_OD1mm"
+		(property "Footprint" "Connector_Wire:SolderWire-0.25sqmm_1x01_D0.65mm_OD1.7mm"
 			(at 262.89 200.66 0)
 			(effects
 				(font
@@ -8829,7 +8829,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
 			(at 318.4652 120.65 0)
 			(effects
 				(font
@@ -9033,7 +9033,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
 			(at 330.2 113.538 90)
 			(effects
 				(font
@@ -9245,7 +9245,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
 			(at 358.902 81.28 90)
 			(effects
 				(font
@@ -9314,7 +9314,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Connector_Wire:SolderWire-0.1sqmm_1x01_D0.4mm_OD1mm"
+		(property "Footprint" "Connector_Wire:SolderWire-0.25sqmm_1x01_D0.65mm_OD1.7mm"
 			(at 262.89 203.2 0)
 			(effects
 				(font
@@ -11800,7 +11800,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
 			(at 320.802 116.84 90)
 			(effects
 				(font
@@ -11932,7 +11932,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_Wire:SolderWire-0.1sqmm_1x01_D0.4mm_OD1mm"
+		(property "Footprint" "Connector_Wire:SolderWire-0.25sqmm_1x01_D0.65mm_OD1.7mm"
 			(at 287.02 62.23 0)
 			(effects
 				(font
