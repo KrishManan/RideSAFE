@@ -532,10 +532,10 @@
       "gencad": "",
       "idf": "",
       "netlist": "",
-      "plot": "Manufacturing Files/Finished v1/",
-      "pos_files": "Manufacturing Files/Version 6/",
+      "plot": "Manufacturing Files/v2/2.1/",
+      "pos_files": "Manufacturing Files/v2/2.1/",
       "specctra_dsn": "",
-      "step": "",
+      "step": "Manufacturing Files/v2/2.1/Helmet Crash Detection PCB.step",
       "svg": "",
       "vrml": ""
     },
