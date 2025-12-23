@@ -11,7 +11,7 @@
     "splash": {
       "image": "./assets/images/RideSAFE_Splash.png",
       "resizeMode": "cover",
-      "backgroundColor": "#1f2937"
+      "backgroundColor": "#c0a8ff"
     },
     "ios": {
       "supportsTablet": true,
@@ -37,19 +37,19 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/RideSAFE_Logo.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/images/RideSAFE_Splash.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff",
+          "backgroundColor": "#c0a8ff",
           "dark": {
-            "backgroundColor": "#000000"
+            "backgroundColor": "#c0a8ff"
           }
         }
       ],

@@ -20,6 +20,7 @@ import {
   Characteristic,
   Device,
   LogLevel,
+  Subscription,
 } from "react-native-ble-plx";
 import RNImmediatePhoneCall from "react-native-immediate-phone-call";
 import { SendDirectSms } from "react-native-send-direct-sms";
@@ -31,6 +32,7 @@ import { SendDirectSms } from "react-native-send-direct-sms";
 const SVC_UUID = "12345678-1234-1234-1234-1234567890ab";
 const STATE_TX_UUID = "12345678-1234-1234-1234-1234567890ad";
 const CRASH_TX_UUID = "12345678-1234-1234-1234-1234567890ae";
+const BATT_TX_UUID= "12345678-1234-1234-1234-1234567890af";
 
 type DeviceMap = Record<string, Device>;
 
@@ -46,7 +48,9 @@ const manager = new BleManager();
 const STORAGE_KEYS = {
   emergencyNumber: "ridesafe_emergency_number_v1",
   emergencyMessage: "ridesafe_emergency_message_v1",
+  lastDeviceId: "ridesafe_last_device_id_v1",          
 };
+
 
 // ====== Context types ======
 export interface CrashContextValue {
@@ -57,6 +61,7 @@ export interface CrashContextValue {
   isCrashDevice: boolean;
   latestStateValue: string | null; // latest STATE_TX text
   batteryPercent: number | null;   // placeholder (currently always 100)
+  isBatteryCharging: boolean;           // charge state
 
   // Emergency contacts
   emergencyNumber: string;
@@ -105,7 +110,8 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   const [connectedDevice, setConnectedDevice] = useState<Device | null>(null);
   const [isCrashDevice, setIsCrashDevice] = useState(false);
   const [latestStateValue, setLatestStateValue] = useState<string | null>(null);
-  const [batteryPercent, setBatteryPercent] = useState<number | null>(100); // stub for now
+  const [batteryPercent, setBatteryPercent] = useState<number | null>(null);
+  const [isBatteryCharging, setIsBatteryCharging] = useState(false);
 
   const [logLines, setLogLines] = useState<string[]>([]);
 
@@ -122,6 +128,13 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // IMPORTANT: this ref MUST be inside the component (hooks only inside components)
   const connectedDeviceRef = useRef<Device | null>(null);
+  // Keep track of last paired device ID for auto-reconnect
+  const lastDeviceIdRef = useRef<string | null>(null);
+
+  // Auto-reconnect + disconnect handling
+  const autoReconnectInProgressRef = useRef(false);
+  const disconnectSubRef = useRef<Subscription | null>(null);
+  const manualDisconnectRef = useRef(false);
 
   useEffect(() => {
     emergencyNumberRef.current = emergencyNumber;
@@ -179,6 +192,38 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
 
     loadEmergencySettings();
   }, [appendLog]);
+
+  // Parse "VBAT=4.26 V, SOC=100 p, PG=USB, CHG=CHARGE_DONE" and update state
+  const parseBatteryStatus = useCallback(
+    (payload: string) => {
+      const text = payload.trim();
+      if (!text) return;
+
+      appendLog(`🔋 Battery update raw: "${text}"`);
+
+      // SOC: accept "SOC=98", "SOC=98p", "SOC=98 %"
+      const socMatch = text.match(/SOC\s*=\s*(\d{1,3})\b/i);
+      if (socMatch) {
+        const pct = parseInt(socMatch[1], 10);
+        if (!Number.isNaN(pct)) setBatteryPercent(pct);
+      } else {
+        appendLog("⚠️ Could not parse SOC from battery string");
+      }
+
+      // CHG: accept "CHG=CHARGING", "CHG=CHARGE_DONE", etc (if present)
+      const chgMatch = text.match(/CHG\s*=\s*([A-Z_]+)\b/i);
+      if (chgMatch) {
+        const state = chgMatch[1].toUpperCase();
+        setIsBatteryCharging(state === "CHARGING" || state === "CHARGE_DONE");
+      } else {
+        // If the message is truncated at ~20 bytes, CHG won't exist—this log is useful.
+        appendLog("⚠️ Could not parse CHG from battery string (maybe truncated / MTU)");
+      }
+    },
+    [appendLog]
+  );
+
+
 
   // ==== Persist emergencyNumber when it changes ====
   useEffect(() => {
@@ -402,6 +447,90 @@ const sendSms = useCallback(
     setIsScanning(false);
   }, [appendLog, isScanning]);
 
+  const autoReconnectToLastDevice = useCallback(
+    async (deviceId: string) => {
+      if (!deviceId) return;
+      if (autoReconnectInProgressRef.current) {
+        appendLog("🔁 Auto-reconnect already in progress; skipping duplicate.");
+        return;
+      }
+
+      autoReconnectInProgressRef.current = true;
+      appendLog(`🔁 Auto-reconnect: scanning for last device ${deviceId}...`);
+
+      const ok = await requestAndroidPermissions();
+      if (!ok) {
+        autoReconnectInProgressRef.current = false;
+        return;
+      }
+
+      setIsScanning(true);
+
+      manager.startDeviceScan([SVC_UUID], null, (error, device) => {
+        if (error) {
+          appendLog(`❌ Auto-reconnect scan error: ${error.message}`);
+          manager.stopDeviceScan();
+          setIsScanning(false);
+          autoReconnectInProgressRef.current = false;
+          return;
+        }
+        if (!device) return;
+
+        if (device.id === deviceId) {
+          appendLog(
+            `✅ Found last paired device (${getDeviceName(device)}); connecting...`
+          );
+          manager.stopDeviceScan();
+          setIsScanning(false);
+          autoReconnectInProgressRef.current = false;
+
+          void connectTo(device);
+        }
+      });
+    },
+    [appendLog, requestAndroidPermissions] // connectTo is declared below but okay as dependency
+  );
+
+  // Load last paired device ID from storage and try auto-reconnect once BLE is on
+  useEffect(() => {
+    let bleStateSub: Subscription | null = null;
+
+    const init = async () => {
+      try {
+        const savedId = await AsyncStorage.getItem(STORAGE_KEYS.lastDeviceId);
+        if (!savedId) return;
+
+        lastDeviceIdRef.current = savedId;
+        appendLog(`🔁 Last paired device ID loaded: ${savedId}`);
+
+        const state = await manager.state();
+        if (state === "PoweredOn") {
+          void autoReconnectToLastDevice(savedId);
+        } else {
+          bleStateSub = manager.onStateChange((s) => {
+            if (s === "PoweredOn" && lastDeviceIdRef.current) {
+              appendLog("📶 BLE powered on; attempting auto-reconnect...");
+              void autoReconnectToLastDevice(lastDeviceIdRef.current);
+              if (bleStateSub) bleStateSub.remove();
+            }
+          }, true);
+        }
+      } catch (e: any) {
+        appendLog(
+          `⚠️ Failed to load last device ID from storage: ${
+            e?.message ?? String(e)
+          }`
+        );
+      }
+    };
+
+    void init();
+
+    return () => {
+      if (bleStateSub) bleStateSub.remove();
+    };
+  }, [appendLog, autoReconnectToLastDevice]);
+
   // ==== Connect / disconnect ====
   const connectTo = useCallback(
     async (device: Device) => {
@@ -409,19 +538,34 @@ const sendSms = useCallback(
         stopScan();
         setLatestStateValue(null);
         setIsCrashDevice(false);
-        setBatteryPercent(100); // placeholder
+        setBatteryPercent(null);
+        setIsBatteryCharging(false);
 
         appendLog(`🔗 Connecting to ${getDeviceName(device)}...`);
 
         const connected = await manager.connectToDevice(device.id, {
           autoConnect: true,
+          requestMTU: 185, // <= matches your ESP32 NimBLEDevice::setMTU(185)
         });
 
         const discovered =
           await connected.discoverAllServicesAndCharacteristics();
         setConnectedDevice(discovered);
         connectedDeviceRef.current = discovered;
+
+        // Save as "last paired device" for auto-reconnect
+        try {
+          await AsyncStorage.setItem(STORAGE_KEYS.lastDeviceId, discovered.id);
+          lastDeviceIdRef.current = discovered.id;
+          appendLog(`💾 Saved last paired device ID: ${discovered.id}`);
+        } catch (e: any) {
+          appendLog(
+            `⚠️ Failed to save last device ID: ${e?.message ?? String(e)}`
+          );
+        }
+
         appendLog(`✅ Connected to ${getDeviceName(discovered)}`);
+        
 
         const services = await discovered.services();
 
@@ -448,6 +592,9 @@ const sendSms = useCallback(
         const crashChar = chars.find(
           (c) => normalizeUuid(c.uuid) === normalizeUuid(CRASH_TX_UUID)
         );
+        const battChar = chars.find(
+          (c) => normalizeUuid(c.uuid) === normalizeUuid(BATT_TX_UUID)
+        );
 
         if (!stateChar) {
           appendLog(
@@ -457,6 +604,11 @@ const sendSms = useCallback(
         if (!crashChar) {
           appendLog(
             "⚠️ CRASH_TX_UUID characteristic not found on crash-detection service"
+          );
+        }
+        if (!battChar) {
+          appendLog(
+            "⚠️ BATT_TX_UUID characteristic not found on crash-detection service"
           );
         }
 
@@ -481,7 +633,7 @@ const sendSms = useCallback(
           );
         }
 
-        // Subscribe to CRASH notifications
+        // Subscribe to CRASH notifications (unchanged logic)
         if (crashChar?.isNotifiable) {
           appendLog(
             `📡 Subscribing to CRASH notifications: ${svc.uuid} / ${crashChar.uuid}`
@@ -501,14 +653,12 @@ const sendSms = useCallback(
                 const decoded = decodeValue(characteristic);
                 appendLog(`💥 Crash data received (len=${decoded.length})`);
 
-                // Clear any existing timer
                 if (crashTimeoutRef.current) {
                   clearTimeout(crashTimeoutRef.current);
                 }
 
-                // Function that actually triggers call + SMS
                 const triggerEmergencyActions = () => {
-                  if (!crashAlertVisibleRef.current) return; // already handled
+                  if (!crashAlertVisibleRef.current) return;
 
                   crashAlertVisibleRef.current = false;
                   if (crashTimeoutRef.current) {
@@ -537,7 +687,6 @@ const sendSms = useCallback(
                   }
                 };
 
-                // 10-second timer: no response => emergency actions
                 crashTimeoutRef.current = setTimeout(() => {
                   appendLog(
                     "⏰ Crash alert timed out (no response); triggering emergency actions."
@@ -574,56 +723,148 @@ const sendSms = useCallback(
             }
           );
         }
+
+        // Subscribe to BATT notifications
+        if (battChar?.isNotifiable) {
+          appendLog(
+            `📡 Subscribing to BATT notifications: ${svc.uuid} / ${battChar.uuid}`
+          );
+          discovered.monitorCharacteristicForService(
+            svc.uuid,
+            battChar.uuid,
+            (error, characteristic) => {
+              if (error) {
+                appendLog(`⚠️ BATT monitor error: ${error.message}`);
+                return;
+              }
+              if (!characteristic?.value) return;
+
+              const decoded = decodeValue(characteristic);
+              parseBatteryStatus(decoded);
+            }
+          );
+        }
+
+        // Also try an immediate read of BATT so Home screen isn't stuck at "--" initially
+        if (battChar) {
+          appendLog(
+            `📡 Subscribing to BATT notifications: ${svc.uuid} / ${battChar.uuid}`
+          );
+          discovered.monitorCharacteristicForService(
+            svc.uuid,
+            battChar.uuid,
+            (error, characteristic) => {
+              if (error) {
+                appendLog(`⚠️ BATT monitor error: ${error.message}`);
+                return;
+              }
+              if (!characteristic?.value) return;
+
+              const decoded = decodeValue(characteristic);
+              parseBatteryStatus(decoded);
+            }
+          );
+        }
+
+
+        // Handle unexpected disconnects → auto-reconnect
+        if (disconnectSubRef.current) {
+          disconnectSubRef.current.remove();
+        }
+        disconnectSubRef.current = manager.onDeviceDisconnected(
+          discovered.id,
+          (error, dev) => {
+            if (error) {
+              appendLog(
+                `⚠️ onDeviceDisconnected error: ${error.message}`
+              );
+            } else {
+              appendLog(
+                `🔌 Device ${dev?.id ?? discovered.id} disconnected`
+              );
+            }
+
+            setConnectedDevice(null);
+            connectedDeviceRef.current = null;
+            setIsCrashDevice(false);
+            setLatestStateValue(null);
+            setBatteryPercent(null);
+            setIsBatteryCharging(false);
+
+            if (!manualDisconnectRef.current &&
+                lastDeviceIdRef.current === discovered.id) {
+              appendLog(
+                "🔁 Unexpected disconnect; attempting auto-reconnect..."
+              );
+              void autoReconnectToLastDevice(discovered.id);
+            }
+
+            manualDisconnectRef.current = false; // reset
+          }
+        );
       } catch (e: any) {
         appendLog(`❌ Connection error: ${e?.message ?? String(e)}`);
       }
     },
-    [appendLog, dialCall, sendSms, stopScan]
+    [
+      appendLog,
+      dialCall,
+      sendSms,
+      stopScan,
+      parseBatteryStatus,
+      autoReconnectToLastDevice,
+    ]
   );
 
   const disconnect = useCallback(async () => {
-  const current = connectedDeviceRef.current;
+    const current = connectedDeviceRef.current;
 
-  if (!current) {
-    appendLog(
-      "ℹ️ Disconnect requested, but no device is currently connected (ref is null)."
-    );
-    return;
-  }
-
-  try {
-    appendLog(`🔌 Disconnect requested for ${current.id}...`);
-
-    // Guard against native crashes: only call cancelDeviceConnection
-    // if the library still thinks we're connected.
-    const stillConnected = await manager.isDeviceConnected(current.id);
-
-    if (!stillConnected) {
+    if (!current) {
       appendLog(
-        "ℹ️ Device already disconnected at native level; skipping cancelDeviceConnection."
+        "ℹ️ Disconnect requested, but no device is currently connected (ref is null)."
       );
-    } else {
-      appendLog("🔌 Calling cancelDeviceConnection...");
-      await manager.cancelDeviceConnection(current.id);
-      appendLog("✅ cancelDeviceConnection resolved cleanly.");
+      return;
     }
-  } catch (e: any) {
-    // We *only* log here; no rethrow, so JS won't crash
-    appendLog(
-      `❌ Disconnect error from BleManager (ignored): ${e?.message ?? String(e)}`
-    );
-  } finally {
-    // Always reset JS state so UI stays consistent,
-    // even if native throws or device was already gone.
-    setConnectedDevice(null);
-    connectedDeviceRef.current = null;
-    setIsCrashDevice(false);
-    setLatestStateValue(null);
-    setBatteryPercent(null);
 
-    appendLog("✅ Local state cleared after disconnect.");
-  }
-}, [appendLog]);
+    manualDisconnectRef.current = true;
+
+    try {
+      appendLog(`🔌 Disconnect requested for ${current.id}...`);
+
+      if (disconnectSubRef.current) {
+        disconnectSubRef.current.remove();
+        disconnectSubRef.current = null;
+      }
+
+      const stillConnected = await manager.isDeviceConnected(current.id);
+
+      if (!stillConnected) {
+        appendLog(
+          "ℹ️ Device already disconnected at native level; skipping cancelDeviceConnection."
+        );
+      } else {
+        appendLog("🔌 Calling cancelDeviceConnection...");
+        await manager.cancelDeviceConnection(current.id);
+        appendLog("✅ cancelDeviceConnection resolved cleanly.");
+      }
+    } catch (e: any) {
+      appendLog(
+        `❌ Disconnect error from BleManager (ignored): ${
+          e?.message ?? String(e)
+        }`
+      );
+    } finally {
+      setConnectedDevice(null);
+      connectedDeviceRef.current = null;
+      setIsCrashDevice(false);
+      setLatestStateValue(null);
+      setBatteryPercent(null);
+      setIsBatteryCharging(false);
+
+      appendLog("✅ Local state cleared after disconnect.");
+    }
+  }, [appendLog]);
+
 
 
   const value: CrashContextValue = {
@@ -633,6 +874,7 @@ const sendSms = useCallback(
     isCrashDevice,
     latestStateValue,
     batteryPercent,
+    isBatteryCharging,
     emergencyNumber,
     emergencyMessage,
     setEmergencyNumber,

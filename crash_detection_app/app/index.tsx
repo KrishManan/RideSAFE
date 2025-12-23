@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import React from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useCrash } from "../providers/CrashProvider";
+import { Ionicons } from "@expo/vector-icons";
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -12,13 +13,32 @@ export default function HomeScreen() {
     latestStateValue,
     batteryPercent,
     emergencyNumber,
+    isBatteryCharging,    // ⬅️ add
   } = useCrash();
+
 
   const deviceConnected = !!connectedDevice && isCrashDevice;
   const displayBattery =
     batteryPercent != null ? `${batteryPercent}%` : "—";
 
   const hasEmergencyNumber = emergencyNumber.trim().length > 0;
+
+  const batteryDisplay =
+  batteryPercent != null ? `${batteryPercent}%` : "—";
+
+  const batteryIconName =
+  batteryPercent == null
+    ? ("battery-dead" as const)
+    : batteryPercent >= 80
+    ? ("battery-full" as const)
+    : batteryPercent >= 40
+    ? ("battery-half" as const)
+    : ("battery-dead" as const);
+
+  const batteryIcon =
+  isBatteryCharging ? ("battery-charging" as const) : batteryIconName;
+
+  const batteryIconColor = isBatteryCharging ? "#22c55e" : "#e5e7eb";
 
   return (
     <View className="flex-1 bg-dark-100 px-4 pt-12">
@@ -59,13 +79,13 @@ export default function HomeScreen() {
             : "No RideSAFE device currently connected over Bluetooth."}
         </Text>
 
-        <Text className="text-sm text-white mb-3">
-          Battery:{" "}
-          <Text className="font-semibold text-white">
-            {displayBattery}
+        <View className="flex-row items-center mb-3">
+          <Text className="text-sm text-white mr-1">Battery:</Text>
+          <Ionicons name={batteryIcon} size={18} color={batteryIconColor} />
+          <Text className="ml-1 font-semibold text-white">
+            {batteryDisplay}
           </Text>
-        </Text>
-
+        </View>
         <Pressable
           className="mt-1 self-start rounded-full bg-accent px-4 py-2 active:bg-blue-600"
           onPress={() => router.push("./device")}
