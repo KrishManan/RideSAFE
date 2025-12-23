@@ -5,18 +5,18 @@
 
 #include <ICM42670P.h>   // TDK/Invensense ICM-42670P official library
 
-/* ======== IMU instance (I2C, AD0 low → LSB=0 → addr 0x68) ======== */
-ICM42670P IMU(Wire, 0);  // we’ll use 200 Hz, ±16g, ±2000 dps
+/* ======== IMU instance (I2C, AP_SDO low → LSB=0 → addr 0x68) ======== */
+ICM42670 IMU(Wire, 0);
 
 /* ======== BLE UUIDs (custom, unchanged) ======== */
 #define SVC_UUID      "12345678-1234-1234-1234-1234567890ab"
-#define STATE_TX_UUID "12345678-1234-1234-1234-1234567890ad"  // Notify: periodic state
-#define CRASH_TX_UUID "12345678-1234-1234-1234-1234567890ae"  // Notify: crash snapshot
+#define STATE_TX_UUID "12345678-1234-1234-1234-1234567890ad"
+#define CRASH_TX_UUID "12345678-1234-1234-1234-1234567890ae"
 
 /* ======== Globals ======== */
 static NimBLEServer*          gServer;
-static NimBLECharacteristic*  gStateChar;   // STATE notify characteristic
-static NimBLECharacteristic*  gCrashChar;   // CRASH notify characteristic
+static NimBLECharacteristic*  gStateChar;
+static NimBLECharacteristic*  gCrashChar;
 static bool                   gConnected      = false;
 static uint16_t               gMTU           = 23;
 static bool gStateNotify      = false, gStateIndicate = false;
@@ -27,22 +27,20 @@ constexpr int SDA_PIN = 2;
 constexpr int SCL_PIN = 1;
 
 /* Crash detection parameters */
-float IMPACT_AXIS_G = 2.0f;   // Same as before: trigger around 2g resultant
+float IMPACT_AXIS_G = 2.0f;
 
-/* Sample rate settings (similar to your old ~200 Hz) */
-constexpr uint16_t ACCEL_ODR_HZ = 200;
-constexpr uint16_t ACCEL_FSR_G  = 16;      // ±16g
+/* Sample rate settings */
+constexpr uint16_t ACCEL_ODR_HZ = 200;   // start with 100 if you want to copy the example exactly
+constexpr uint16_t ACCEL_FSR_G  = 16;    // ±16g
 constexpr uint16_t GYRO_ODR_HZ  = 200;
-constexpr uint16_t GYRO_FSR_DPS = 2000;    // ±2000 dps
+constexpr uint16_t GYRO_FSR_DPS = 2000;  // ±2000 dps
 
-/* Convert raw → g / dps, assuming standard InvenSense scaling.
- * If datasheet says slightly different scale, update these constants.
- */
-const float ACCEL_SCALE_G_PER_LSB = (float)ACCEL_FSR_G  / 32768.0f;   // ≈ 1/2048 g/LSB
-const float GYRO_SCALE_DPS_PER_LSB = (float)GYRO_FSR_DPS / 32768.0f;  // ≈ 1/16.4 dps/LSB
+/* Raw -> physical units */
+const float ACCEL_SCALE_G_PER_LSB  = (float)ACCEL_FSR_G  / 32768.0f;
+const float GYRO_SCALE_DPS_PER_LSB = (float)GYRO_FSR_DPS / 32768.0f;
 
 /* Software "FIFO snapshot" settings */
-constexpr int SNAP_WINDOW = 42;   // mimic your old FIFO_DATASETS_MAX
+constexpr int SNAP_WINDOW = 42;
 
 struct ImuSample {
   float ax_g, ay_g, az_g;
@@ -51,17 +49,18 @@ struct ImuSample {
 };
 
 ImuSample ringBuf[SNAP_WINDOW];
-int       ringIndex = 0;       // next write index
+int       ringIndex = 0;
 bool      ringFull  = false;
 
-bool      crashInProgress     = false;
-int       postSamplesRemaining = 0;
-constexpr int POST_SAMPLES    = SNAP_WINDOW;  // pre + post ~84 samples total
-String    crashSnapshot;
+bool        crashInProgress      = false;
+int         postSamplesRemaining = 0;
+constexpr int POST_SAMPLES       = SNAP_WINDOW;
+String      crashSnapshot;
 
-int       stateCounter = 0;    // for periodic "state" send
+int          stateCounter = 0;
+unsigned long loopCounter = 0;
 
-/* ======== BLE Callbacks (unchanged) ======== */
+/* ======== BLE callbacks ======== */
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
     gConnected = true;
@@ -88,49 +87,44 @@ class TxCallbacks : public NimBLECharacteristicCallbacks {
     bool notif = sub & 0x0001;
     bool indic = sub & 0x0002;
     if (c == gStateChar) {
-      gStateNotify = notif;
+      gStateNotify   = notif;
       gStateIndicate = indic;
       Serial.printf("STATE CCCD: notify=%d indicate=%d\n", notif, indic);
     } else if (c == gCrashChar) {
-      gCrashNotify = notif;
+      gCrashNotify   = notif;
       gCrashIndicate = indic;
       Serial.printf("CRASH CCCD: notify=%d indicate=%d\n", notif, indic);
     }
   }
 } gTxCallbacks;
 
-/* ======== BLE setup (unchanged layout) ======== */
+/* ======== BLE setup ======== */
 static void setupBLE() {
-  NimBLEDevice::init("HelmetCrashDev");    // device name
+  NimBLEDevice::init("HelmetCrashDev");
   NimBLEDevice::setDeviceName("HelmetCrashDev");
-  NimBLEDevice::setMTU(185);               // optional: better throughput
+  NimBLEDevice::setMTU(185);
 
   gServer = NimBLEDevice::createServer();
   gServer->setCallbacks(new ServerCallbacks());
 
   NimBLEService* svc = gServer->createService(SVC_UUID);
 
-  // STATE TX
   gStateChar = svc->createCharacteristic(
     STATE_TX_UUID,
-    NIMBLE_PROPERTY::READ |        // optional read of last value
-    NIMBLE_PROPERTY::NOTIFY
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
   );
   gStateChar->setCallbacks(&gTxCallbacks);
   gStateChar->setValue("state_ready");
 
-  // CRASH TX
   gCrashChar = svc->createCharacteristic(
     CRASH_TX_UUID,
-    NIMBLE_PROPERTY::READ |        // optional read of last value
-    NIMBLE_PROPERTY::NOTIFY
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
   );
   gCrashChar->setCallbacks(&gTxCallbacks);
   gCrashChar->setValue("crash_ready");
 
   svc->start();
 
-  // Advertise our service
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->enableScanResponse(true);
   adv->addServiceUUID(SVC_UUID);
@@ -150,7 +144,7 @@ static inline void _sendChunk(NimBLECharacteristic* ch,
   ch->setValue((const uint8_t*)buf, len);
   if (canNotify) ch->notify();
   else if (canIndicate) ch->indicate();
-  delay(3);  // small pacing
+  delay(3);
 }
 
 static void sendInChunks(NimBLECharacteristic* ch,
@@ -160,7 +154,7 @@ static void sendInChunks(NimBLECharacteristic* ch,
                          int maxLinesPerChunk = 3) {
   if (!gConnected || !ch) return;
 
-  int lineCount = 0;
+  int    lineCount = 0;
   String chunk;
 
   for (size_t i = 0; i < s.length(); i++) {
@@ -171,7 +165,7 @@ static void sendInChunks(NimBLECharacteristic* ch,
       lineCount++;
       if (lineCount >= maxLinesPerChunk) {
         _sendChunk(ch, canNotify, canIndicate, chunk.c_str(), chunk.length());
-        chunk = "";
+        chunk    = "";
         lineCount = 0;
       }
     }
@@ -200,21 +194,18 @@ static inline void sendCrash(const String& s) {
 }
 
 /* ======== Software “FIFO snapshot” helpers ======== */
-
-// append a single sample line to a String buffer
 static void appendSampleLine(String& out, int index, const ImuSample& s) {
   out += String(index);
   out += ", ";
   out += String(s.resultantG, 3); out += ", ";
-  out += String(s.ax_g, 3); out += ", ";
-  out += String(s.ay_g, 3); out += ", ";
-  out += String(s.az_g, 3); out += ", ";
-  out += String(s.gx_dps, 1); out += ", ";
-  out += String(s.gy_dps, 1); out += ", ";
-  out += String(s.gz_dps, 1); out += "\n";
+  out += String(s.ax_g, 3);       out += ", ";
+  out += String(s.ay_g, 3);       out += ", ";
+  out += String(s.az_g, 3);       out += ", ";
+  out += String(s.gx_dps, 1);     out += ", ";
+  out += String(s.gy_dps, 1);     out += ", ";
+  out += String(s.gz_dps, 1);     out += "\n";
 }
 
-// build a header describing snapshot
 static void appendSnapshotHeader(String& out,
                                  int preSets,
                                  int postSets) {
@@ -227,35 +218,32 @@ static void appendSnapshotHeader(String& out,
   out += "gx[dps], gy[dps], gz[dps]\n";
 }
 
-/* ======== Arduino sketch entry ======== */
+/* ======== Arduino setup ======== */
 void setup() {
   Serial.begin(115200);
   delay(2000);
   Serial.println("Booting HelmetCrashDev with ICM42670P...");
 
-  // BLE
   Serial.println("Starting NimBLE server...");
   setupBLE();
 
-  // I2C
   Wire.begin(SDA_PIN, SCL_PIN);
-  // IMU library sets its own clock (default 400 kHz). You can still force it:
   Wire.setClock(400000);
 
-  // IMU init
   Serial.println("Init ICM42670P...");
   int rc = IMU.begin();
+  Serial.print("IMU.begin() rc = ");
+  Serial.println(rc);
+
   if (rc != 0) {
-    Serial.print("IMU begin failed, code = ");
-    Serial.println(rc);
-    Serial.println("Check wiring/address. Halting.");
+    Serial.println("IMU begin failed. Check wiring/address. Halting.");
     while (1) delay(1000);
   }
   Serial.println("ICM42670P connected.");
 
-  // Start accel + gyro
   IMU.startAccel(ACCEL_ODR_HZ, ACCEL_FSR_G);
   IMU.startGyro(GYRO_ODR_HZ, GYRO_FSR_DPS);
+  delay(100); // allow IMU to start
 
   Serial.print("Accel ODR: "); Serial.print(ACCEL_ODR_HZ);
   Serial.print(" Hz, FSR: ±"); Serial.print(ACCEL_FSR_G); Serial.println(" g");
@@ -271,24 +259,32 @@ void setup() {
   Serial.print(GYRO_SCALE_DPS_PER_LSB, 6);
   Serial.println(" dps/LSB");
 
-  Serial.println("Armed. When resultant |a| >= ");
+  Serial.print("Armed. When resultant |a| >= ");
   Serial.print(IMPACT_AXIS_G);
   Serial.println(" g, a snapshot will be captured and sent.");
 }
 
 /* ======== Main loop ======== */
 void loop() {
-  // 1) Read one sample from IMU registers
-  inv_imu_sensor_event_t evt;
-  IMU.getDataFromRegisters(evt);
+  loopCounter++;
+  if (loopCounter % 1000 == 0) {
+    Serial.println("[DEBUG] loop heartbeat...");
+  }
 
-  // Make sure accel & gyro are valid before using them
-  if (!IMU.isAccelDataValid(&evt) || !IMU.isGyroDataValid(&evt)) {
-    delay(2);
+  inv_imu_sensor_event_t evt;
+
+  // 1) Read one sample from registers and check return code
+  int rc = IMU.getDataFromRegisters(evt);
+  if (rc != 0) {
+    Serial.print("IMU read error, rc = ");
+    Serial.println(rc);
+    delay(5);
+    stateCounter++;
     return;
   }
 
-  // 2) Convert raw → g/dps
+  // NOTE: For register polling, the official example just uses accel/gyro
+  // directly. The isAccelDataValid/isGyroDataValid helpers are mainly for FIFO.
   float ax_g = (float)evt.accel[0] * ACCEL_SCALE_G_PER_LSB;
   float ay_g = (float)evt.accel[1] * ACCEL_SCALE_G_PER_LSB;
   float az_g = (float)evt.accel[2] * ACCEL_SCALE_G_PER_LSB;
@@ -299,14 +295,14 @@ void loop() {
 
   float resultantG = sqrtf(ax_g * ax_g + ay_g * ay_g + az_g * az_g);
 
-  // 3) Store into ring buffer for possible snapshot
+  // 3) Store into ring buffer
   ImuSample sample;
-  sample.ax_g = ax_g;
-  sample.ay_g = ay_g;
-  sample.az_g = az_g;
-  sample.gx_dps = gx_dps;
-  sample.gy_dps = gy_dps;
-  sample.gz_dps = gz_dps;
+  sample.ax_g       = ax_g;
+  sample.ay_g       = ay_g;
+  sample.az_g       = az_g;
+  sample.gx_dps     = gx_dps;
+  sample.gy_dps     = gy_dps;
+  sample.gz_dps     = gz_dps;
   sample.resultantG = resultantG;
 
   ringBuf[ringIndex] = sample;
@@ -315,8 +311,8 @@ void loop() {
     ringFull = true;
   }
 
-  // 4) Periodic "state" update every ~500 iterations (like before)
-  if (stateCounter >= 500) {
+  // 4) Periodic "state" update
+  if (stateCounter >= 50) {
     String sensorData;
     sensorData  = "Resultant G: ";
     sensorData += String(resultantG, 3);
@@ -332,7 +328,7 @@ void loop() {
   }
 
   // 5) Crash detection + snapshot building
-  if (!crashInProgress && ringFull && resultantG >= IMPACT_AXIS_G) {
+  if (!crashInProgress && ringFull && (resultantG >= IMPACT_AXIS_G)) {
     crashInProgress      = true;
     postSamplesRemaining = POST_SAMPLES;
     crashSnapshot        = "";
@@ -344,10 +340,9 @@ void loop() {
     Serial.print(IMPACT_AXIS_G, 3);
     Serial.println(" g) ***");
 
-    // Build pre-window snapshot from ring buffer
     appendSnapshotHeader(crashSnapshot, SNAP_WINDOW, POST_SAMPLES);
 
-    int idx = ringIndex;  // ringIndex is next-write; this is the oldest sample
+    int idx = ringIndex;  // oldest sample
     for (int i = 0; i < SNAP_WINDOW; ++i) {
       appendSampleLine(crashSnapshot, i, ringBuf[idx]);
       idx = (idx + 1) % SNAP_WINDOW;
@@ -356,7 +351,6 @@ void loop() {
     Serial.println("Pre-window snapshot captured; collecting post-event samples...");
   }
 
-  // If crash in progress, collect post-event samples
   if (crashInProgress && postSamplesRemaining > 0) {
     int postIndex = SNAP_WINDOW + (POST_SAMPLES - postSamplesRemaining);
     appendSampleLine(crashSnapshot, postIndex, sample);
@@ -366,15 +360,14 @@ void loop() {
       crashInProgress = false;
       Serial.println("Post-event capture complete; sending crash snapshot over BLE.");
 
-      Serial.print(crashSnapshot);   // also stream to Serial
-      sendCrash(crashSnapshot);      // send over CRASH characteristic
+      Serial.print(crashSnapshot);
+      sendCrash(crashSnapshot);
 
       Serial.println("Re-armed. Throw again when ready.\n");
       crashSnapshot = "";
     }
   }
 
-  // 6) loop pacing: ~ few ms → effective loop ~200–300 Hz
   delay(2);
   stateCounter++;
 }
