@@ -25,12 +25,11 @@ static bool gCrashSubscribed =false;
 static bool gStateNotify=false, gStateIndicate=false;
 static bool gCrashNotify=false, gCrashIndicate=false;
 
-constexpr int SDA_PIN = 2;
-constexpr int SCL_PIN = 1;
+constexpr int SDA_PIN = 20;
+constexpr int SCL_PIN = 19;
 int count = 0;
 
-// ---- crash trigger (axis threshold in g) ----
-float IMPACT_AXIS_G = 15.0f;
+
 
 constexpr int FIFO_BYTES_TOTAL   = 512;
 constexpr int BYTES_PER_DATASET  = 12;             // accel(6B) + gyro(6B)
@@ -42,8 +41,6 @@ constexpr uint8_t SR_DIV = 4;       // sample rate ≈ 1000 / (1+4) = 200 Hz
 float fs = 1000.0f / float(1 + SR_DIV);
 uint32_t post_wait_ms = uint32_t((FIFO_DATASETS_MAX / 2) * 1000.0f / fs);
 
-// ---- simple state ----
-volatile bool crashTriggered = false;
 // ---- Update callbacks ----
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
@@ -254,7 +251,7 @@ void setup() {
   Serial.print(post_wait_ms);
   Serial.println(" ms\n");
 
-  Serial.println("Armed. Throw the enclosure; when an axis >= " + String(IMPACT_AXIS_G) + " g, FIFO will be dumped.\n");
+  Serial.println("Armed. Will send Fifo every second\n");
 }
 
 void loop() {
@@ -266,15 +263,12 @@ void loop() {
   if (count >= 500) {
     String sensorData = "Resultant G: " + String(resultantG) + " g \n"
                         "x: " + String(gValue.x) + " g, y: " + String(gValue.y) + " g, z: " + String(gValue.z) + " g";
+
     Serial.println(sensorData);
     sendState(sensorData);      // <— goes to STATE_TX characteristic
-    count = 0;
-  }
 
-  // impact trigger
-  if (!crashTriggered && resultantG >= IMPACT_AXIS_G) {
-    crashTriggered = true;
-    Serial.println("\n*** CRASH TRIGGERED (" + String(resultantG) + " >= " + String(IMPACT_AXIS_G) + ") ***");
+
+    Serial.println("\n*** DATA Sending ***");
 
     // wait to collect post-event samples so trigger is ~mid-dump
 
@@ -283,15 +277,9 @@ void loop() {
 
     String snapshot = dumpFifoToSerial();
     sendCrash(snapshot);        // <— goes to CRASH_TX characteristic
-
-    // Re-arm
-
-    crashTriggered = false;
-
-    Serial.println("Re-armed. Throw again when ready.\n");
+    count = 0;
   }
 
   delay(2);
   count++;
 }
-  
