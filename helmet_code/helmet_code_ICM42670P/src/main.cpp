@@ -567,9 +567,9 @@ void loop() {
     sensorData  = "Resultant G: ";
     sensorData += String(resultantG, 3);
     sensorData += " g \n";
-    sensorData += "x: "; sensorData += String(ax_g, 3);
-    sensorData += " g, y: "; sensorData += String(ay_g, 3);
-    sensorData += " g, z: "; sensorData += String(az_g, 3);
+    sensorData += "X: "; sensorData += String(ax_g, 3);
+    sensorData += " g, Y: "; sensorData += String(ay_g, 3);
+    sensorData += " g, Z: "; sensorData += String(az_g, 3);
     sensorData += " g";
 
     Serial.println(sensorData);
