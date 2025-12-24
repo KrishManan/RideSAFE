@@ -3,7 +3,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import React from "react";
 import '../global.css';
-import { CrashProvider } from "../providers/CrashProvider";
+import { CrashProvider } from "./providers/CrashProvider";
 
 export default function RootLayout() {
   return (

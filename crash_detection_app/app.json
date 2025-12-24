@@ -53,7 +53,16 @@
           }
         }
       ],
-      "react-native-ble-plx"
+      "react-native-ble-plx",
+      ["expo-build-properties",
+      {
+          "android": {
+            "extraMavenRepos": [
+              "../../node_modules/@notifee/react-native/android/libs"
+            ]
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

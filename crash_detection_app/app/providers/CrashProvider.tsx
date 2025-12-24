@@ -10,10 +10,14 @@ import React, {
   useState,
 } from "react";
 import {
-  Alert,
+  AppState,
   Linking,
+  Modal,
   PermissionsAndroid,
   Platform,
+  Pressable,
+  Text,
+  View,
 } from "react-native";
 import {
   BleManager,
@@ -25,6 +29,17 @@ import {
 import RNImmediatePhoneCall from "react-native-immediate-phone-call";
 import { SendDirectSms } from "react-native-send-direct-sms";
 
+import notifee, {
+  AndroidCategory,
+  AndroidImportance,
+  EventType,
+} from "@notifee/react-native";
+
+import {
+  setCrashActionHandler,
+  crashActionFromNotification,
+} from "./crashActionBridge";
+
 // Polyfill Buffer for React Native
 (global as any).Buffer = (global as any).Buffer || Buffer;
 
@@ -32,7 +47,10 @@ import { SendDirectSms } from "react-native-send-direct-sms";
 const SVC_UUID = "12345678-1234-1234-1234-1234567890ab";
 const STATE_TX_UUID = "12345678-1234-1234-1234-1234567890ad";
 const CRASH_TX_UUID = "12345678-1234-1234-1234-1234567890ae";
-const BATT_TX_UUID= "12345678-1234-1234-1234-1234567890af";
+const BATT_TX_UUID = "12345678-1234-1234-1234-1234567890af";
+
+const NOTIF_CHANNEL_ID = "crash-alerts";
+const NOTIF_ID = "crash-alert";
 
 type DeviceMap = Record<string, Device>;
 
@@ -48,9 +66,8 @@ const manager = new BleManager();
 const STORAGE_KEYS = {
   emergencyNumber: "ridesafe_emergency_number_v1",
   emergencyMessage: "ridesafe_emergency_message_v1",
-  lastDeviceId: "ridesafe_last_device_id_v1",          
+  lastDeviceId: "ridesafe_last_device_id_v1",
 };
-
 
 // ====== Context types ======
 export interface CrashContextValue {
@@ -60,8 +77,8 @@ export interface CrashContextValue {
   connectedDevice: Device | null;
   isCrashDevice: boolean;
   latestStateValue: string | null; // latest STATE_TX text
-  batteryPercent: number | null;   // placeholder (currently always 100)
-  isBatteryCharging: boolean;           // charge state
+  batteryPercent: number | null;
+  isBatteryCharging: boolean;
 
   // Emergency contacts
   emergencyNumber: string;
@@ -83,9 +100,7 @@ const CrashContext = createContext<CrashContextValue | undefined>(undefined);
 
 export const useCrash = (): CrashContextValue => {
   const ctx = useContext(CrashContext);
-  if (!ctx) {
-    throw new Error("useCrash must be used within a CrashProvider");
-  }
+  if (!ctx) throw new Error("useCrash must be used within a CrashProvider");
   return ctx;
 };
 
@@ -101,6 +116,41 @@ function decodeValue(characteristic: Characteristic): string {
   }
 }
 
+async function ensureCrashChannel() {
+  await notifee.createChannel({
+    id: NOTIF_CHANNEL_ID,
+    name: "Crash Alerts",
+    importance: AndroidImportance.HIGH,
+  });
+}
+
+async function showCrashNotification() {
+  await ensureCrashChannel();
+
+  // Uses Notifee "Quick Actions" + ACTION_PRESS event handling. :contentReference[oaicite:1]{index=1}
+  await notifee.displayNotification({
+    id: NOTIF_ID,
+    title: "RideSAFE Crash Detected",
+    body: "Are you OK? Tap an option within 10 seconds.",
+    android: {
+      channelId: NOTIF_CHANNEL_ID,
+      category: AndroidCategory.CALL,
+      importance: AndroidImportance.HIGH,
+      ongoing: true,
+      autoCancel: false,
+
+      // Tap body opens app
+      pressAction: { id: "default", launchActivity: "default" },
+
+      // Action buttons
+      actions: [
+        { title: "✅ YES (I’m OK)", pressAction: { id: "OK" } },
+        { title: "🚑 NO (Get Help)", pressAction: { id: "HELP" } },
+      ],
+    },
+  });
+}
+
 // ====== Provider ======
 export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -114,27 +164,32 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isBatteryCharging, setIsBatteryCharging] = useState(false);
 
   const [logLines, setLogLines] = useState<string[]>([]);
-
   const [emergencyNumber, setEmergencyNumber] = useState("");
   const [emergencyMessage, setEmergencyMessage] = useState(
     "Hi, this is an automated message from RideSAFE. A crash was detected; please check on me."
   );
 
-  // Always-current refs for emergency data & crash alert throttle
+  // Always-current refs
   const emergencyNumberRef = useRef("");
   const emergencyMessageRef = useRef("");
   const crashAlertVisibleRef = useRef(false);
   const crashTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // IMPORTANT: this ref MUST be inside the component (hooks only inside components)
   const connectedDeviceRef = useRef<Device | null>(null);
-  // Keep track of last paired device ID for auto-reconnect
   const lastDeviceIdRef = useRef<string | null>(null);
 
   // Auto-reconnect + disconnect handling
   const autoReconnectInProgressRef = useRef(false);
   const disconnectSubRef = useRef<Subscription | null>(null);
   const manualDisconnectRef = useRef(false);
+
+  // Crash UI state
+  const [crashPromptVisible, setCrashPromptVisible] = useState(false);
+  const appStateRef = useRef(AppState.currentState);
+
+  const appendLog = useCallback((line: string) => {
+    setLogLines((prev) => [line, ...prev].slice(0, 300));
+  }, []);
 
   useEffect(() => {
     emergencyNumberRef.current = emergencyNumber;
@@ -147,19 +202,19 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   // Init / cleanup BleManager
   useEffect(() => {
     manager.setLogLevel(LogLevel.Verbose);
+
+    const sub = AppState.addEventListener("change", (next) => {
+      appStateRef.current = next;
+    });
+
     return () => {
+      sub.remove();
       manager.destroy();
-      if (crashTimeoutRef.current) {
-        clearTimeout(crashTimeoutRef.current);
-      }
+      if (crashTimeoutRef.current) clearTimeout(crashTimeoutRef.current);
     };
   }, []);
 
-  const appendLog = useCallback((line: string) => {
-    setLogLines((prev) => [line, ...prev].slice(0, 300));
-  }, []);
-
-  // ==== Load emergency contact info from AsyncStorage on startup ====
+  // Load emergency contact info from AsyncStorage
   useEffect(() => {
     const loadEmergencySettings = async () => {
       try {
@@ -172,7 +227,6 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           setEmergencyNumber(savedNumber);
           emergencyNumberRef.current = savedNumber;
         }
-
         if (savedMessage) {
           setEmergencyMessage(savedMessage);
           emergencyMessageRef.current = savedMessage;
@@ -183,17 +237,15 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       } catch (e: any) {
         appendLog(
-          `⚠️ Failed to load stored emergency settings: ${
-            e?.message ?? String(e)
-          }`
+          `⚠️ Failed to load stored emergency settings: ${e?.message ?? String(e)}`
         );
       }
     };
 
-    loadEmergencySettings();
+    void loadEmergencySettings();
   }, [appendLog]);
 
-  // Parse "VBAT=4.26 V, SOC=100 p, PG=USB, CHG=CHARGE_DONE" and update state
+  // Parse "VBAT=4.26 V, SOC=100 p, PG=USB, CHG=CHARGE_DONE"
   const parseBatteryStatus = useCallback(
     (payload: string) => {
       const text = payload.trim();
@@ -201,7 +253,6 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
 
       appendLog(`🔋 Battery update raw: "${text}"`);
 
-      // SOC: accept "SOC=98", "SOC=98p", "SOC=98 %"
       const socMatch = text.match(/SOC\s*=\s*(\d{1,3})\b/i);
       if (socMatch) {
         const pct = parseInt(socMatch[1], 10);
@@ -210,48 +261,35 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         appendLog("⚠️ Could not parse SOC from battery string");
       }
 
-      // CHG: accept "CHG=CHARGING", "CHG=CHARGE_DONE", etc (if present)
       const chgMatch = text.match(/CHG\s*=\s*([A-Z_]+)\b/i);
       if (chgMatch) {
         const state = chgMatch[1].toUpperCase();
         setIsBatteryCharging(state === "CHARGING" || state === "CHARGE_DONE");
       } else {
-        // If the message is truncated at ~20 bytes, CHG won't exist—this log is useful.
-        appendLog("⚠️ Could not parse CHG from battery string (maybe truncated / MTU)");
+        appendLog("⚠️ Could not parse CHG from battery string");
       }
     },
     [appendLog]
   );
 
-
-
-  // ==== Persist emergencyNumber when it changes ====
+  // Persist emergencyNumber
   useEffect(() => {
     const saveNumber = async () => {
       try {
-        await AsyncStorage.setItem(
-          STORAGE_KEYS.emergencyNumber,
-          emergencyNumber
-        );
+        await AsyncStorage.setItem(STORAGE_KEYS.emergencyNumber, emergencyNumber);
         appendLog("💾 Saved emergency number.");
       } catch (e: any) {
-        appendLog(
-          `⚠️ Failed to save emergency number: ${e?.message ?? String(e)}`
-        );
+        appendLog(`⚠️ Failed to save emergency number: ${e?.message ?? String(e)}`);
       }
     };
-    // Avoid writing empty string if you don't want that; up to you.
-    saveNumber();
+    void saveNumber();
   }, [emergencyNumber, appendLog]);
 
-  // ==== Persist emergencyMessage when it changes ====
+  // Persist emergencyMessage
   useEffect(() => {
     const saveMessage = async () => {
       try {
-        await AsyncStorage.setItem(
-          STORAGE_KEYS.emergencyMessage,
-          emergencyMessage
-        );
+        await AsyncStorage.setItem(STORAGE_KEYS.emergencyMessage, emergencyMessage);
         appendLog("💾 Saved emergency message.");
       } catch (e: any) {
         appendLog(
@@ -259,129 +297,216 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         );
       }
     };
-    saveMessage();
+    void saveMessage();
   }, [emergencyMessage, appendLog]);
 
-  // ==== Dialer helper (dev mode: open dialer, not direct call) ====
-  // ==== Direct call helper (production mode) ====
-const dialCall = useCallback(
-  async (rawNumber: string) => {
-    const cleaned = rawNumber.replace(/[^\d+]/g, ""); // keep digits and +
-    if (!cleaned) {
-      appendLog("⚠️ No valid emergency number set; cannot place call.");
-      return;
-    }
-
-    // Android: use direct call with CALL_PHONE permission
-    if (Platform.OS === "android") {
-      try {
-        const granted = await PermissionsAndroid.request(
-          PermissionsAndroid.PERMISSIONS.CALL_PHONE,
-          {
-            title: "Phone Call Permission",
-            message:
-              "RideSAFE needs permission to place emergency phone calls on your behalf.",
-            buttonPositive: "OK",
-          }
-        );
-
-        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-          appendLog("🚫 CALL_PHONE permission denied by user");
-          return;
-        }
-
-        RNImmediatePhoneCall.immediatePhoneCall(cleaned);
-        appendLog(`📞 Direct call started to ${cleaned}`);
-      } catch (e: any) {
-        appendLog(
-          `❌ Error starting direct call: ${e?.message ?? String(e)}`
-        );
+  const dialCall = useCallback(
+    async (rawNumber: string) => {
+      const cleaned = rawNumber.replace(/[^\d+]/g, "");
+      if (!cleaned) {
+        appendLog("⚠️ No valid emergency number set; cannot place call.");
+        return;
       }
-    } else {
-      // iOS (and others): fall back to opening the dialer
-      const url = `tel:${cleaned}`;
-      try {
-        const can = await Linking.canOpenURL(url);
-        if (!can) {
-          appendLog("❌ Cannot open phone dialer on this device.");
-          return;
-        }
-        await Linking.openURL(url);
-        appendLog(`📞 Dialer opened for ${cleaned}`);
-      } catch (e: any) {
-        appendLog(`❌ Error opening dialer: ${e?.message ?? String(e)}`);
-      }
-    }
-  },
-  [appendLog]
-);
 
-
-  // Optional SMS helper (opens SMS app with prefilled body)
-  // ==== Direct SMS helper (production mode) ====
-const sendSms = useCallback(
-  async (rawNumber: string, body: string) => {
-    const cleaned = rawNumber.replace(/[^\d+]/g, "");
-    const trimmedBody = body.trim();
-
-    if (!cleaned || !trimmedBody) {
-      appendLog("⚠️ Missing number or message; cannot send SMS.");
-      return;
-    }
-
-    // Android: use direct SMS with SEND_SMS permission
-    if (Platform.OS === "android") {
-      try {
-        const granted = await PermissionsAndroid.request(
-          PermissionsAndroid.PERMISSIONS.SEND_SMS,
-          {
-            title: "SMS Permission",
-            message:
-              "RideSAFE needs permission to send emergency SMS messages on your behalf.",
-            buttonPositive: "OK",
+      if (Platform.OS === "android") {
+        try {
+          const granted = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.CALL_PHONE,
+            {
+              title: "Phone Call Permission",
+              message:
+                "RideSAFE needs permission to place emergency phone calls on your behalf.",
+              buttonPositive: "OK",
+            }
+          );
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            appendLog("🚫 CALL_PHONE permission denied by user");
+            return;
           }
-        );
-
-        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-          appendLog("🚫 SEND_SMS permission denied by user");
-          return;
+          RNImmediatePhoneCall.immediatePhoneCall(cleaned);
+          appendLog(`📞 Direct call started to ${cleaned}`);
+        } catch (e: any) {
+          appendLog(`❌ Error starting direct call: ${e?.message ?? String(e)}`);
         }
+      } else {
+        const url = `tel:${cleaned}`;
+        try {
+          const can = await Linking.canOpenURL(url);
+          if (!can) {
+            appendLog("❌ Cannot open phone dialer on this device.");
+            return;
+          }
+          await Linking.openURL(url);
+          appendLog(`📞 Dialer opened for ${cleaned}`);
+        } catch (e: any) {
+          appendLog(`❌ Error opening dialer: ${e?.message ?? String(e)}`);
+        }
+      }
+    },
+    [appendLog]
+  );
 
-        // react-native-send-direct-sms
-        SendDirectSms(cleaned, trimmedBody)
-          .then((res) => {
-            appendLog(`✉️ Direct SMS sent to ${cleaned}: ${String(res)}`);
-          })
-          .catch((err) => {
-            appendLog(
-              `❌ Error sending direct SMS: ${err?.message ?? String(err)}`
-            );
+  const sendSms = useCallback(
+    async (rawNumber: string, body: string) => {
+      const cleaned = rawNumber.replace(/[^\d+]/g, "");
+      const trimmedBody = body.trim();
+
+      if (!cleaned || !trimmedBody) {
+        appendLog("⚠️ Missing number or message; cannot send SMS.");
+        return;
+      }
+
+      if (Platform.OS === "android") {
+        try {
+          const granted = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.SEND_SMS,
+            {
+              title: "SMS Permission",
+              message:
+                "RideSAFE needs permission to send emergency SMS messages on your behalf.",
+              buttonPositive: "OK",
+            }
+          );
+
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            appendLog("🚫 SEND_SMS permission denied by user");
+            return;
+          }
+
+          SendDirectSms(cleaned, trimmedBody).catch((err) => {
+            appendLog(`❌ Error sending direct SMS: ${err?.message ?? String(err)}`);
           });
 
-        appendLog(`✉️ Direct SMS sent to ${cleaned}`);
-      } catch (e: any) {
-        appendLog(
-          `❌ Error sending direct SMS: ${e?.message ?? String(e)}`
-        );
-      }
-    } else {
-      // iOS (and others): fall back to opening the SMS composer
-      const url = `sms:${cleaned}?body=${encodeURIComponent(trimmedBody)}`;
-      try {
-        const can = await Linking.canOpenURL(url);
-        if (!can) {
-          appendLog("❌ Cannot open SMS app on this device.");
-          return;
+          appendLog(`✉️ Direct SMS sent to ${cleaned}`);
+        } catch (e: any) {
+          appendLog(`❌ Error sending direct SMS: ${e?.message ?? String(e)}`);
         }
-        await Linking.openURL(url);
-        appendLog(`✉️ SMS composer opened for ${cleaned}`);
-      } catch (e: any) {
-        appendLog(`❌ Error opening SMS app: ${e?.message ?? String(e)}`);
+      } else {
+        const url = `sms:${cleaned}?body=${encodeURIComponent(trimmedBody)}`;
+        try {
+          const can = await Linking.canOpenURL(url);
+          if (!can) {
+            appendLog("❌ Cannot open SMS app on this device.");
+            return;
+          }
+          await Linking.openURL(url);
+          appendLog(`✉️ SMS composer opened for ${cleaned}`);
+        } catch (e: any) {
+          appendLog(`❌ Error opening SMS app: ${e?.message ?? String(e)}`);
+        }
       }
+    },
+    [appendLog]
+  );
+
+  const clearCrashTimeout = useCallback(() => {
+    if (crashTimeoutRef.current) {
+      clearTimeout(crashTimeoutRef.current);
+      crashTimeoutRef.current = null;
     }
-  },
-  [appendLog]
-);
+  }, []);
+
+  const cancelCrashNotification = useCallback(async () => {
+    try {
+      await notifee.cancelNotification(NOTIF_ID);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // ✅ HOISTED: available to modal, notification actions, and timeout
+  const triggerEmergencyActions = useCallback(() => {
+    if (!crashAlertVisibleRef.current) {
+      appendLog("ℹ️ triggerEmergencyActions called but crash flow is not active; ignoring.");
+      return;
+    }
+
+    appendLog("🚨 Triggering emergency actions now.");
+
+    crashAlertVisibleRef.current = false;
+    clearCrashTimeout();
+    setCrashPromptVisible(false);
+    void cancelCrashNotification();
+
+    const numberToUse = emergencyNumberRef.current.trim();
+    const msgToUse = emergencyMessageRef.current.trim();
+
+    appendLog(
+      `ℹ️ Emergency number at trigger: "${numberToUse}" (msg len=${msgToUse.length})`
+    );
+
+    if (numberToUse) {
+      appendLog("📞 Initiating emergency dialer...");
+      void dialCall(numberToUse);
+    } else {
+      appendLog("⚠️ Crash detected but no emergency number set; cannot call.");
+    }
+
+    if (numberToUse && msgToUse) {
+      void sendSms(numberToUse, msgToUse);
+    }
+  }, [
+    appendLog,
+    cancelCrashNotification,
+    clearCrashTimeout,
+    dialCall,
+    sendSms,
+  ]);
+
+  const userSaidOk = useCallback(() => {
+    appendLog("✅ User reported OK (modal/notification)");
+    crashAlertVisibleRef.current = false;
+    clearCrashTimeout();
+    setCrashPromptVisible(false);
+    void cancelCrashNotification();
+  }, [appendLog, cancelCrashNotification, clearCrashTimeout]);
+
+  const userSaidNotOk = useCallback(() => {
+    appendLog("🚑 User reported NOT OK (modal/notification)");
+    setCrashPromptVisible(false);
+    triggerEmergencyActions();
+  }, [appendLog, triggerEmergencyActions]);
+
+  const beginCrashFlow = useCallback(() => {
+    if (crashAlertVisibleRef.current) return;
+
+    crashAlertVisibleRef.current = true;
+
+    clearCrashTimeout();
+    crashTimeoutRef.current = setTimeout(() => {
+      appendLog("⏰ Crash prompt timed out; triggering emergency actions.");
+      triggerEmergencyActions();
+    }, 10_000);
+
+    if (appStateRef.current === "active") {
+      setCrashPromptVisible(true);
+    } else {
+      void showCrashNotification();
+    }
+  }, [appendLog, clearCrashTimeout, triggerEmergencyActions]);
+
+  // Foreground Notifee action presses (ACTION_PRESS) :contentReference[oaicite:2]{index=2}
+  useEffect(() => {
+    const unsub = notifee.onForegroundEvent(({ type, detail }) => {
+      if (type === EventType.ACTION_PRESS) {
+        crashActionFromNotification(detail.pressAction?.id);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Bridge notification action IDs into this provider
+  useEffect(() => {
+    setCrashActionHandler((id) => {
+      if (!crashAlertVisibleRef.current) return;
+
+      if (id === "OK") userSaidOk();
+      if (id === "HELP") userSaidNotOk();
+    });
+
+    return () => setCrashActionHandler(null);
+  }, [userSaidOk, userSaidNotOk]);
+
   // ==== Permissions for BLE (Android) ====
   const requestAndroidPermissions = useCallback(async () => {
     if (Platform.OS !== "android") return true;
@@ -398,9 +523,7 @@ const sendSms = useCallback(
       result["android.permission.BLUETOOTH_CONNECT"] ===
         PermissionsAndroid.RESULTS.GRANTED;
 
-    if (!allGranted) {
-      appendLog("❌ Bluetooth permissions not granted");
-    }
+    if (!allGranted) appendLog("❌ Bluetooth permissions not granted");
     return allGranted;
   }, [appendLog]);
 
@@ -420,19 +543,6 @@ const sendSms = useCallback(
         return;
       }
       if (!device) return;
-
-      const raw = device as any;
-      const displayName = getDeviceName(device);
-
-      console.log("Found device:", {
-        id: device.id,
-        name: device.name,
-        localName: raw.localName,
-        manufacturerData: raw.manufacturerData,
-        serviceUUIDs: raw.serviceUUIDs,
-        isConnectable: raw.isConnectable,
-        displayName,
-      });
 
       setDevices((prev) => {
         if (prev[device.id]) return prev;
@@ -477,9 +587,7 @@ const sendSms = useCallback(
         if (!device) return;
 
         if (device.id === deviceId) {
-          appendLog(
-            `✅ Found last paired device (${getDeviceName(device)}); connecting...`
-          );
+          appendLog(`✅ Found last paired device (${getDeviceName(device)}); connecting...`);
           manager.stopDeviceScan();
           setIsScanning(false);
           autoReconnectInProgressRef.current = false;
@@ -488,10 +596,10 @@ const sendSms = useCallback(
         }
       });
     },
-    [appendLog, requestAndroidPermissions] // connectTo is declared below but okay as dependency
+    [appendLog, requestAndroidPermissions]
   );
 
-  // Load last paired device ID from storage and try auto-reconnect once BLE is on
+  // Load last paired device ID and try auto-reconnect once BLE is on
   useEffect(() => {
     let bleStateSub: Subscription | null = null;
 
@@ -511,15 +619,13 @@ const sendSms = useCallback(
             if (s === "PoweredOn" && lastDeviceIdRef.current) {
               appendLog("📶 BLE powered on; attempting auto-reconnect...");
               void autoReconnectToLastDevice(lastDeviceIdRef.current);
-              if (bleStateSub) bleStateSub.remove();
+              bleStateSub?.remove();
             }
           }, true);
         }
       } catch (e: any) {
         appendLog(
-          `⚠️ Failed to load last device ID from storage: ${
-            e?.message ?? String(e)
-          }`
+          `⚠️ Failed to load last device ID from storage: ${e?.message ?? String(e)}`
         );
       }
     };
@@ -527,7 +633,7 @@ const sendSms = useCallback(
     void init();
 
     return () => {
-      if (bleStateSub) bleStateSub.remove();
+      bleStateSub?.remove();
     };
   }, [appendLog, autoReconnectToLastDevice]);
 
@@ -545,30 +651,25 @@ const sendSms = useCallback(
 
         const connected = await manager.connectToDevice(device.id, {
           autoConnect: true,
-          requestMTU: 185, // <= matches your ESP32 NimBLEDevice::setMTU(185)
+          requestMTU: 185,
         });
 
-        const discovered =
-          await connected.discoverAllServicesAndCharacteristics();
+        const discovered = await connected.discoverAllServicesAndCharacteristics();
         setConnectedDevice(discovered);
         connectedDeviceRef.current = discovered;
 
-        // Save as "last paired device" for auto-reconnect
+        // Save last device ID
         try {
           await AsyncStorage.setItem(STORAGE_KEYS.lastDeviceId, discovered.id);
           lastDeviceIdRef.current = discovered.id;
           appendLog(`💾 Saved last paired device ID: ${discovered.id}`);
         } catch (e: any) {
-          appendLog(
-            `⚠️ Failed to save last device ID: ${e?.message ?? String(e)}`
-          );
+          appendLog(`⚠️ Failed to save last device ID: ${e?.message ?? String(e)}`);
         }
 
         appendLog(`✅ Connected to ${getDeviceName(discovered)}`);
-        
 
         const services = await discovered.services();
-
         const svc = services.find(
           (s) => normalizeUuid(s.uuid) === normalizeUuid(SVC_UUID)
         );
@@ -596,27 +697,9 @@ const sendSms = useCallback(
           (c) => normalizeUuid(c.uuid) === normalizeUuid(BATT_TX_UUID)
         );
 
-        if (!stateChar) {
-          appendLog(
-            "⚠️ STATE_TX_UUID characteristic not found on crash-detection service"
-          );
-        }
-        if (!crashChar) {
-          appendLog(
-            "⚠️ CRASH_TX_UUID characteristic not found on crash-detection service"
-          );
-        }
-        if (!battChar) {
-          appendLog(
-            "⚠️ BATT_TX_UUID characteristic not found on crash-detection service"
-          );
-        }
-
-        // Subscribe to STATE notifications
+        // STATE notifications
         if (stateChar?.isNotifiable) {
-          appendLog(
-            `📡 Subscribing to STATE notifications: ${svc.uuid} / ${stateChar.uuid}`
-          );
+          appendLog(`📡 Subscribing to STATE: ${svc.uuid} / ${stateChar.uuid}`);
           discovered.monitorCharacteristicForService(
             svc.uuid,
             stateChar.uuid,
@@ -626,18 +709,15 @@ const sendSms = useCallback(
                 return;
               }
               if (!characteristic?.value) return;
-
               const decoded = decodeValue(characteristic);
               setLatestStateValue(decoded.trim());
             }
           );
         }
 
-        // Subscribe to CRASH notifications (unchanged logic)
+        // CRASH notifications
         if (crashChar?.isNotifiable) {
-          appendLog(
-            `📡 Subscribing to CRASH notifications: ${svc.uuid} / ${crashChar.uuid}`
-          );
+          appendLog(`📡 Subscribing to CRASH: ${svc.uuid} / ${crashChar.uuid}`);
           discovered.monitorCharacteristicForService(
             svc.uuid,
             crashChar.uuid,
@@ -646,89 +726,19 @@ const sendSms = useCallback(
                 appendLog(`⚠️ CRASH monitor error: ${error.message}`);
                 return;
               }
+              if (!characteristic?.value) return;
 
-              if (characteristic?.value && !crashAlertVisibleRef.current) {
-                crashAlertVisibleRef.current = true;
+              const decoded = decodeValue(characteristic);
+              appendLog(`💥 Crash data received (len=${decoded.length})`);
 
-                const decoded = decodeValue(characteristic);
-                appendLog(`💥 Crash data received (len=${decoded.length})`);
-
-                if (crashTimeoutRef.current) {
-                  clearTimeout(crashTimeoutRef.current);
-                }
-
-                const triggerEmergencyActions = () => {
-                  if (!crashAlertVisibleRef.current) return;
-
-                  crashAlertVisibleRef.current = false;
-                  if (crashTimeoutRef.current) {
-                    clearTimeout(crashTimeoutRef.current);
-                    crashTimeoutRef.current = null;
-                  }
-
-                  const numberToUse = emergencyNumberRef.current.trim();
-                  const msgToUse = emergencyMessageRef.current.trim();
-
-                  appendLog(
-                    `ℹ️ Emergency number at trigger: "${numberToUse}" (msg len=${msgToUse.length})`
-                  );
-
-                  if (numberToUse) {
-                    appendLog("📞 Initiating emergency dialer...");
-                    dialCall(numberToUse);
-                  } else {
-                    appendLog(
-                      "⚠️ Crash detected but no emergency number set; cannot call."
-                    );
-                  }
-
-                  if (numberToUse && msgToUse) {
-                    sendSms(numberToUse, msgToUse);
-                  }
-                };
-
-                crashTimeoutRef.current = setTimeout(() => {
-                  appendLog(
-                    "⏰ Crash alert timed out (no response); triggering emergency actions."
-                  );
-                  triggerEmergencyActions();
-                }, 10_000);
-
-                Alert.alert(
-                  "Crash Detected",
-                  "Are You OK?",
-                  [
-                    {
-                      text: "Yes",
-                      onPress: () => {
-                        appendLog("✅ User reported OK");
-                        crashAlertVisibleRef.current = false;
-                        if (crashTimeoutRef.current) {
-                          clearTimeout(crashTimeoutRef.current);
-                          crashTimeoutRef.current = null;
-                        }
-                      },
-                    },
-                    {
-                      text: "No",
-                      onPress: () => {
-                        appendLog("🚑 User reported NOT OK");
-                        triggerEmergencyActions();
-                      },
-                    },
-                  ],
-                  { cancelable: false }
-                );
-              }
+              beginCrashFlow();
             }
           );
         }
 
-        // Subscribe to BATT notifications
+        // BATT notifications
         if (battChar?.isNotifiable) {
-          appendLog(
-            `📡 Subscribing to BATT notifications: ${svc.uuid} / ${battChar.uuid}`
-          );
+          appendLog(`📡 Subscribing to BATT: ${svc.uuid} / ${battChar.uuid}`);
           discovered.monitorCharacteristicForService(
             svc.uuid,
             battChar.uuid,
@@ -738,51 +748,32 @@ const sendSms = useCallback(
                 return;
               }
               if (!characteristic?.value) return;
-
-              const decoded = decodeValue(characteristic);
-              parseBatteryStatus(decoded);
+              parseBatteryStatus(decodeValue(characteristic));
             }
           );
         }
 
-        // Also try an immediate read of BATT so Home screen isn't stuck at "--" initially
+        // Initial BATT read (one-time)
         if (battChar) {
-          appendLog(
-            `📡 Subscribing to BATT notifications: ${svc.uuid} / ${battChar.uuid}`
-          );
-          discovered.monitorCharacteristicForService(
-            svc.uuid,
-            battChar.uuid,
-            (error, characteristic) => {
-              if (error) {
-                appendLog(`⚠️ BATT monitor error: ${error.message}`);
-                return;
-              }
-              if (!characteristic?.value) return;
-
-              const decoded = decodeValue(characteristic);
-              parseBatteryStatus(decoded);
-            }
-          );
+          try {
+            const initial = await discovered.readCharacteristicForService(
+              svc.uuid,
+              battChar.uuid
+            );
+            const decoded = decodeValue(initial);
+            if (decoded) parseBatteryStatus(decoded);
+          } catch (e: any) {
+            appendLog(`⚠️ Failed initial battery read: ${e?.message ?? String(e)}`);
+          }
         }
 
-
-        // Handle unexpected disconnects → auto-reconnect
-        if (disconnectSubRef.current) {
-          disconnectSubRef.current.remove();
-        }
+        // Disconnect handling
+        disconnectSubRef.current?.remove();
         disconnectSubRef.current = manager.onDeviceDisconnected(
           discovered.id,
           (error, dev) => {
-            if (error) {
-              appendLog(
-                `⚠️ onDeviceDisconnected error: ${error.message}`
-              );
-            } else {
-              appendLog(
-                `🔌 Device ${dev?.id ?? discovered.id} disconnected`
-              );
-            }
+            if (error) appendLog(`⚠️ onDeviceDisconnected error: ${error.message}`);
+            else appendLog(`🔌 Device ${dev?.id ?? discovered.id} disconnected`);
 
             setConnectedDevice(null);
             connectedDeviceRef.current = null;
@@ -791,15 +782,15 @@ const sendSms = useCallback(
             setBatteryPercent(null);
             setIsBatteryCharging(false);
 
-            if (!manualDisconnectRef.current &&
-                lastDeviceIdRef.current === discovered.id) {
-              appendLog(
-                "🔁 Unexpected disconnect; attempting auto-reconnect..."
-              );
+            if (
+              !manualDisconnectRef.current &&
+              lastDeviceIdRef.current === discovered.id
+            ) {
+              appendLog("🔁 Unexpected disconnect; attempting auto-reconnect...");
               void autoReconnectToLastDevice(discovered.id);
             }
 
-            manualDisconnectRef.current = false; // reset
+            manualDisconnectRef.current = false;
           }
         );
       } catch (e: any) {
@@ -808,11 +799,10 @@ const sendSms = useCallback(
     },
     [
       appendLog,
-      dialCall,
-      sendSms,
-      stopScan,
-      parseBatteryStatus,
+      beginCrashFlow,
       autoReconnectToLastDevice,
+      parseBatteryStatus,
+      stopScan,
     ]
   );
 
@@ -831,10 +821,8 @@ const sendSms = useCallback(
     try {
       appendLog(`🔌 Disconnect requested for ${current.id}...`);
 
-      if (disconnectSubRef.current) {
-        disconnectSubRef.current.remove();
-        disconnectSubRef.current = null;
-      }
+      disconnectSubRef.current?.remove();
+      disconnectSubRef.current = null;
 
       const stillConnected = await manager.isDeviceConnected(current.id);
 
@@ -848,11 +836,7 @@ const sendSms = useCallback(
         appendLog("✅ cancelDeviceConnection resolved cleanly.");
       }
     } catch (e: any) {
-      appendLog(
-        `❌ Disconnect error from BleManager (ignored): ${
-          e?.message ?? String(e)
-        }`
-      );
+      appendLog(`❌ Disconnect error from BleManager (ignored): ${e?.message ?? String(e)}`);
     } finally {
       setConnectedDevice(null);
       connectedDeviceRef.current = null;
@@ -860,12 +844,9 @@ const sendSms = useCallback(
       setLatestStateValue(null);
       setBatteryPercent(null);
       setIsBatteryCharging(false);
-
       appendLog("✅ Local state cleared after disconnect.");
     }
   }, [appendLog]);
-
-
 
   const value: CrashContextValue = {
     isScanning,
@@ -887,6 +868,50 @@ const sendSms = useCallback(
   };
 
   return (
-    <CrashContext.Provider value={value}>{children}</CrashContext.Provider>
+    <CrashContext.Provider value={value}>
+      {children}
+
+      {/* Big in-app modal (foreground only) */}
+      <Modal visible={crashPromptVisible} transparent animationType="fade">
+        <View className="flex-1 items-center justify-center rounded-2xl bg-black/70 px-6 pt-12">
+          <View className="w-full rounded-3xl bg-dark-200 border border-dark-100 p-6">
+            <Text className="text-white text-2xl font-extrabold text-center">
+              CRASH DETECTED
+            </Text>
+
+            <Text className="text-light-200 text-base text-center mt-3">
+              Are you OK? If you don’t respond, RideSAFE will contact your emergency number.
+            </Text>
+
+            <View className="flex-row gap-3 mt-6">
+              <Pressable
+                className="flex-1 rounded-2xl py-4 items-center justify-center bg-emerald-500"
+                onPress={userSaidOk}
+              >
+                <Text className="text-white text-lg font-extrabold">
+                  YES — I’M OK
+                </Text>
+              </Pressable>
+
+              <Pressable
+                className="flex-1 rounded-2xl py-4 items-center justify-center bg-red-600"
+                onPress={userSaidNotOk}
+              >
+                <Text className="text-white text-lg font-extrabold">
+                  NO — GET HELP
+                </Text>
+              </Pressable>
+            </View>
+
+            <Pressable
+              className="mt-4 py-3 items-center justify-center"
+              onPress={userSaidOk}
+            >
+              <Text className="text-light-300 underline">Dismiss (I’m OK)</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </CrashContext.Provider>
   );
 };
