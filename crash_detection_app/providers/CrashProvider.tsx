@@ -1,4 +1,4 @@
-// app/providers/CrashProvider.tsx
+// providers/CrashProvider.tsx
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Buffer } from "buffer";
 import React, {
@@ -71,25 +71,21 @@ const STORAGE_KEYS = {
 
 // ====== Context types ======
 export interface CrashContextValue {
-  // BLE & device state
   isScanning: boolean;
   devices: DeviceMap;
   connectedDevice: Device | null;
   isCrashDevice: boolean;
-  latestStateValue: string | null; // latest STATE_TX text
+  latestStateValue: string | null;
   batteryPercent: number | null;
   isBatteryCharging: boolean;
 
-  // Emergency contacts
   emergencyNumber: string;
   emergencyMessage: string;
   setEmergencyNumber: (val: string) => void;
   setEmergencyMessage: (val: string) => void;
 
-  // Debug
   logLines: string[];
 
-  // Actions
   startScan: () => Promise<void>;
   stopScan: () => void;
   connectTo: (device: Device) => Promise<void>;
@@ -116,6 +112,19 @@ function decodeValue(characteristic: Characteristic): string {
   }
 }
 
+// ---------- Notifee helpers ----------
+
+// We keep a resolver so we can gracefully end the foreground service task.
+let fgServiceResolve: (() => void) | null = null;
+
+// Register a foreground service task once (module scope).
+// NOTE: This is required for foreground-service notifications. :contentReference[oaicite:2]{index=2}
+notifee.registerForegroundService((_notification) => {
+  return new Promise<void>((resolve) => {
+    fgServiceResolve = resolve;
+  });
+});
+
 async function ensureCrashChannel() {
   await notifee.createChannel({
     id: NOTIF_CHANNEL_ID,
@@ -127,7 +136,6 @@ async function ensureCrashChannel() {
 async function showCrashNotification() {
   await ensureCrashChannel();
 
-  // Uses Notifee "Quick Actions" + ACTION_PRESS event handling. :contentReference[oaicite:1]{index=1}
   await notifee.displayNotification({
     id: NOTIF_ID,
     title: "RideSAFE Crash Detected",
@@ -139,6 +147,10 @@ async function showCrashNotification() {
       ongoing: true,
       autoCancel: false,
 
+      // ✅ Critical change: run as foreground service so the app can keep executing briefly
+      // even when backgrounded (helps your 10s timer actually fire).
+      asForegroundService: true,
+
       // Tap body opens app
       pressAction: { id: "default", launchActivity: "default" },
 
@@ -149,6 +161,24 @@ async function showCrashNotification() {
       ],
     },
   });
+}
+
+async function stopCrashForegroundService() {
+  try {
+    // Resolve the registered foreground service promise first (clean shutdown)
+    if (fgServiceResolve) {
+      fgServiceResolve();
+      fgServiceResolve = null;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    await notifee.stopForegroundService();
+  } catch {
+    // ignore
+  }
 }
 
 // ====== Provider ======
@@ -276,10 +306,15 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     const saveNumber = async () => {
       try {
-        await AsyncStorage.setItem(STORAGE_KEYS.emergencyNumber, emergencyNumber);
+        await AsyncStorage.setItem(
+          STORAGE_KEYS.emergencyNumber,
+          emergencyNumber
+        );
         appendLog("💾 Saved emergency number.");
       } catch (e: any) {
-        appendLog(`⚠️ Failed to save emergency number: ${e?.message ?? String(e)}`);
+        appendLog(
+          `⚠️ Failed to save emergency number: ${e?.message ?? String(e)}`
+        );
       }
     };
     void saveNumber();
@@ -289,7 +324,10 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     const saveMessage = async () => {
       try {
-        await AsyncStorage.setItem(STORAGE_KEYS.emergencyMessage, emergencyMessage);
+        await AsyncStorage.setItem(
+          STORAGE_KEYS.emergencyMessage,
+          emergencyMessage
+        );
         appendLog("💾 Saved emergency message.");
       } catch (e: any) {
         appendLog(
@@ -374,7 +412,9 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           }
 
           SendDirectSms(cleaned, trimmedBody).catch((err) => {
-            appendLog(`❌ Error sending direct SMS: ${err?.message ?? String(err)}`);
+            appendLog(
+              `❌ Error sending direct SMS: ${err?.message ?? String(err)}`
+            );
           });
 
           appendLog(`✉️ Direct SMS sent to ${cleaned}`);
@@ -412,12 +452,15 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       // ignore
     }
+    await stopCrashForegroundService();
   }, []);
 
   // ✅ HOISTED: available to modal, notification actions, and timeout
   const triggerEmergencyActions = useCallback(() => {
     if (!crashAlertVisibleRef.current) {
-      appendLog("ℹ️ triggerEmergencyActions called but crash flow is not active; ignoring.");
+      appendLog(
+        "ℹ️ triggerEmergencyActions called but crash flow is not active; ignoring."
+      );
       return;
     }
 
@@ -472,6 +515,12 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
 
     crashAlertVisibleRef.current = true;
 
+    // ✅ If backgrounded, start the foreground-service notification FIRST
+    // to reduce the chance Android pauses JS timers.
+    if (appStateRef.current !== "active") {
+      void showCrashNotification();
+    }
+
     clearCrashTimeout();
     crashTimeoutRef.current = setTimeout(() => {
       appendLog("⏰ Crash prompt timed out; triggering emergency actions.");
@@ -480,12 +529,10 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
 
     if (appStateRef.current === "active") {
       setCrashPromptVisible(true);
-    } else {
-      void showCrashNotification();
     }
   }, [appendLog, clearCrashTimeout, triggerEmergencyActions]);
 
-  // Foreground Notifee action presses (ACTION_PRESS) :contentReference[oaicite:2]{index=2}
+  // Foreground Notifee action presses -> bridge (your crashActionBridge handles routing)
   useEffect(() => {
     const unsub = notifee.onForegroundEvent(({ type, detail }) => {
       if (type === EventType.ACTION_PRESS) {
@@ -587,7 +634,9 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         if (!device) return;
 
         if (device.id === deviceId) {
-          appendLog(`✅ Found last paired device (${getDeviceName(device)}); connecting...`);
+          appendLog(
+            `✅ Found last paired device (${getDeviceName(device)}); connecting...`
+          );
           manager.stopDeviceScan();
           setIsScanning(false);
           autoReconnectInProgressRef.current = false;
@@ -596,7 +645,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       });
     },
-    [appendLog, requestAndroidPermissions]
+    [appendLog, requestAndroidPermissions] // connectTo is below; React handles closure at call-time
   );
 
   // Load last paired device ID and try auto-reconnect once BLE is on
@@ -654,7 +703,8 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           requestMTU: 185,
         });
 
-        const discovered = await connected.discoverAllServicesAndCharacteristics();
+        const discovered =
+          await connected.discoverAllServicesAndCharacteristics();
         setConnectedDevice(discovered);
         connectedDeviceRef.current = discovered;
 
@@ -664,7 +714,9 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           lastDeviceIdRef.current = discovered.id;
           appendLog(`💾 Saved last paired device ID: ${discovered.id}`);
         } catch (e: any) {
-          appendLog(`⚠️ Failed to save last device ID: ${e?.message ?? String(e)}`);
+          appendLog(
+            `⚠️ Failed to save last device ID: ${e?.message ?? String(e)}`
+          );
         }
 
         appendLog(`✅ Connected to ${getDeviceName(discovered)}`);
@@ -763,7 +815,9 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
             const decoded = decodeValue(initial);
             if (decoded) parseBatteryStatus(decoded);
           } catch (e: any) {
-            appendLog(`⚠️ Failed initial battery read: ${e?.message ?? String(e)}`);
+            appendLog(
+              `⚠️ Failed initial battery read: ${e?.message ?? String(e)}`
+            );
           }
         }
 
@@ -772,8 +826,10 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         disconnectSubRef.current = manager.onDeviceDisconnected(
           discovered.id,
           (error, dev) => {
-            if (error) appendLog(`⚠️ onDeviceDisconnected error: ${error.message}`);
-            else appendLog(`🔌 Device ${dev?.id ?? discovered.id} disconnected`);
+            if (error)
+              appendLog(`⚠️ onDeviceDisconnected error: ${error.message}`);
+            else
+              appendLog(`🔌 Device ${dev?.id ?? discovered.id} disconnected`);
 
             setConnectedDevice(null);
             connectedDeviceRef.current = null;
@@ -836,7 +892,9 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         appendLog("✅ cancelDeviceConnection resolved cleanly.");
       }
     } catch (e: any) {
-      appendLog(`❌ Disconnect error from BleManager (ignored): ${e?.message ?? String(e)}`);
+      appendLog(
+        `❌ Disconnect error from BleManager (ignored): ${e?.message ?? String(e)}`
+      );
     } finally {
       setConnectedDevice(null);
       connectedDeviceRef.current = null;
@@ -880,7 +938,8 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
             </Text>
 
             <Text className="text-light-200 text-base text-center mt-3">
-              Are you OK? If you don’t respond, RideSAFE will contact your emergency number.
+              Are you OK? If you don’t respond, RideSAFE will contact your
+              emergency number.
             </Text>
 
             <View className="flex-row gap-3 mt-6">

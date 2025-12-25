@@ -7,7 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useCrash } from "./providers/CrashProvider"; // <-- adjust relative path
+import { useCrash } from "../providers/CrashProvider"; // <-- adjust relative path
 import { Ionicons } from "@expo/vector-icons";
 
 const getDeviceName = (device: any) =>

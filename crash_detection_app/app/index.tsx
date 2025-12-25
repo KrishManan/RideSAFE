@@ -2,11 +2,11 @@
 import { useRouter } from "expo-router";
 import React from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { useCrash } from "./providers/CrashProvider";
+import { useCrash } from "../providers/CrashProvider";
 import { Ionicons } from "@expo/vector-icons";
 
 import notifee, { EventType } from "@notifee/react-native";
-import { crashActionFromNotification } from "./providers/crashActionBridge"; // you create this
+import { crashActionFromNotification } from "../providers/crashActionBridge"; // you create this
 
 notifee.onBackgroundEvent(async ({ type, detail }) => {
   if (type === EventType.ACTION_PRESS) {

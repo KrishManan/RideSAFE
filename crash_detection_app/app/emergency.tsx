@@ -7,7 +7,7 @@ import {
     TextInput,
     View,
 } from "react-native";
-import { useCrash } from "./providers/CrashProvider";
+import { useCrash } from "../providers/CrashProvider";
 
 export default function EmergencyScreen() {
   const {

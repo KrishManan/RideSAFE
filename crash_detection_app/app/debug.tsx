@@ -1,7 +1,7 @@
 // app/(tabs)/debug.tsx
 import React from "react";
 import { ScrollView, Text, View } from "react-native";
-import { useCrash } from "./providers/CrashProvider";
+import { useCrash } from "../providers/CrashProvider";
 
 export default function DebugScreen() {
   const {
