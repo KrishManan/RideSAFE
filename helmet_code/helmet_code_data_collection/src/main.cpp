@@ -2,7 +2,6 @@
 #include <NimBLEDevice.h>
 #include <Wire.h>
 #include <math.h>
-#include <esp_sleep.h>
 
 #include <ICM42670P.h>   // TDK/Invensense ICM-42670P official library
 
@@ -30,7 +29,6 @@ constexpr int SCL_PIN = 1;
 
 /* IMU INT + BOOT button pins */
 constexpr int IMU_INT_PIN   = 12;   // IMU interrupt (ICM42670P INT1)
-constexpr int BOOT_BTN_PIN  = 0;    // BOOT/IO0, 10k pull-up, button to GND
 
 /* ======== Sample rate settings ======== */
 constexpr uint16_t ACCEL_ODR_HZ = 100;
@@ -63,7 +61,7 @@ static bool preFull  = false;
    For collecting ML windows, not final crash classification.
 */
 static float accelTriggerG    = 10.0f;   // "soft" accel trigger (debounced)
-static float gyroTriggerDps   = 800.0f;  // gyro trigger (debounced)
+static float gyroTriggerDps   = 400.0f;  // gyro trigger (debounced)
 
 /* Optional: "hard" accel trigger that bypasses gyro gating (very large hits) */
 static float accelHardTriggerG = 14.0f;
@@ -72,8 +70,8 @@ static float accelHardTriggerG = 14.0f;
    Require N consecutive samples above threshold.
    At 200 Hz: 4 samples = 20 ms, 6 samples = 30 ms, etc.
 */
-static int accelConsecNeeded = 10;
-static int gyroConsecNeeded  = 10;
+static int accelConsecNeeded = 7;
+static int gyroConsecNeeded  = 7;
 static int hardConsecNeeded  = 129;  // effectively disabled by default
 
 /* If true: soft trigger requires BOTH accel + gyro debounced */
@@ -93,10 +91,11 @@ static bool   captureInProgress = false;
 static int    postRemaining     = 0;   // remaining post samples to add AFTER trigger sample
 static String captureDump;
 
-/* ======== Inactivity → deep sleep tracking ======== */
-constexpr float    STILL_DELTA_G     = 0.15f;
-constexpr uint32_t SLEEP_TIMEOUT_MS  = 120000UL;
-uint32_t gLastMotionMs = 0;
+
+/* ======== Crash Indication States ======== */
+static volatile bool gCrashIndicationInFlight = false;
+static volatile int  gCrashLastStatus = 0;
+
 
 /* ======== BLE callbacks ======== */
 class ServerCallbacks : public NimBLEServerCallbacks {
@@ -124,16 +123,33 @@ class TxCallbacks : public NimBLECharacteristicCallbacks {
     bool indic = sub & 0x0002;
 
     if (c == gStateChar) {
-      gStateNotify   = notif;
-      gStateIndicate = indic;
-      Serial.printf("STATE(ACCEL) CCCD: notify=%d indicate=%d\n", notif, indic);
+      gStateNotify = notif; gStateIndicate = indic;
+      Serial.printf("STATE CCCD: notify=%d indicate=%d (sub=0x%04x)\n", notif, indic, sub);
     } else if (c == gCrashChar) {
-      gCrashNotify   = notif;
-      gCrashIndicate = indic;
-      Serial.printf("CRASH(DUMP) CCCD: notify=%d indicate=%d\n", notif, indic);
+      gCrashNotify = notif; gCrashIndicate = indic;
+      Serial.printf("CRASH CCCD: notify=%d indicate=%d (sub=0x%04x)\n", notif, indic, sub);
+    }
+  }
+
+  // Some NimBLE-Arduino paths call this:
+  void onStatus(NimBLECharacteristic* c, NimBLEConnInfo&, int code) {
+    handleStatus(c, code);
+  }
+
+  // Some paths call this:
+  void onStatus(NimBLECharacteristic* c, int code) override {
+    handleStatus(c, code);
+  }
+
+  void handleStatus(NimBLECharacteristic* c, int code) {
+    if (c == gCrashChar) {
+      gCrashLastStatus = code;
+      gCrashIndicationInFlight = false;
+      Serial.printf("[BLE] CRASH onStatus code=%d\n", code);
     }
   }
 } gTxCallbacks;
+
 
 /* ======== BLE setup ======== */
 static void setupBLE() {
@@ -157,7 +173,7 @@ static void setupBLE() {
   // WINDOW DUMP (CRASH)
   gCrashChar = svc->createCharacteristic(
     CRASH_TX_UUID,
-    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::INDICATE
   );
   gCrashChar->setCallbacks(&gTxCallbacks);
   gCrashChar->setValue("dump_ready");
@@ -173,48 +189,150 @@ static void setupBLE() {
   Serial.println("BLE advertising started (ACCEL + DUMP).");
 }
 
-/* ======== BLE helpers: chunked sending ======== */
+/* ======== BLE helpers: chunked sending (MTU-aware) ======== */
+static bool _sendChunkReliable(NimBLECharacteristic* ch,
+                               bool useIndicate,
+                               const char* buf,
+                               size_t len,
+                               uint32_t confirmTimeoutMs = 5000) {
+  if (!gConnected || !ch || !buf || len == 0) return false;
+
+  ch->setValue((const uint8_t*)buf, len);
+
+  if (!useIndicate) {
+    bool ok = ch->notify();   // not reliable
+    if (!ok) Serial.println("[BLE] notify() returned false");
+    return ok;
+  }
+
+  // Must be subscribed for indications or indicate() will fail.
+  gCrashIndicationInFlight = true;
+  bool ok = ch->indicate();  // returns true if sent :contentReference[oaicite:3]{index=3}
+  if (!ok) {
+    gCrashIndicationInFlight = false;
+    Serial.println("[BLE] indicate() returned false (not subscribed or busy?)");
+    return false;
+  }
+
+  uint32_t t0 = millis();
+  while (gConnected && gCrashIndicationInFlight && (millis() - t0) < confirmTimeoutMs) {
+    delay(1);
+  }
+
+  if (gCrashIndicationInFlight) {
+    Serial.println("[BLE] indication confirm TIMEOUT (onStatus not firing?)");
+    return false;
+  }
+
+  return true;
+}
+
+
+
+static inline size_t _attPayloadMax() {
+  // Default ATT_MTU is 23 => payload max 20 (= 23 - 3)
+  // Many stacks negotiate higher; your gMTU is set on connect / MTU change.
+  uint16_t mtu = gMTU;
+  if (mtu < 23) mtu = 23;
+  return (size_t)(mtu - 3);
+}
+
+static void sendDumpChunksReliable(NimBLECharacteristic* ch,
+                                   const String& s,
+                                   int maxLinesPerChunk = 3) {
+  if (!gConnected || !ch) return;
+
+  const size_t maxPayload = _attPayloadMax();
+  String chunk;
+  chunk.reserve((int)maxPayload + 16);
+
+  int lineCount = 0;
+
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    chunk += c;
+    if (c == '\n') lineCount++;
+
+    if (chunk.length() >= maxPayload || lineCount >= maxLinesPerChunk) {
+      if (!_sendChunkReliable(ch, /*useIndicate=*/true, chunk.c_str(), chunk.length())) {
+        Serial.println("[BLE] Indication failed/timeout during dump.");
+        return;
+      }
+      chunk = "";
+      lineCount = 0;
+    }
+  }
+
+  if (chunk.length() > 0) {
+    (void)_sendChunkReliable(ch, /*useIndicate=*/true, chunk.c_str(), chunk.length());
+  }
+}
+
+
 static inline void _sendChunk(NimBLECharacteristic* ch,
                               bool canNotify,
                               bool canIndicate,
                               const char* buf,
                               size_t len) {
-  if (!gConnected || !ch) return;
-  ch->setValue((const uint8_t*)buf, len);
-  if (canNotify) ch->notify();
-  else if (canIndicate) ch->indicate();
-  delay(3);
-}
+  if (!gConnected || !ch || !buf || len == 0) return;
 
-static void sendInChunks(NimBLECharacteristic* ch,
-                         bool canNotify,
-                         bool canIndicate,
-                         const String& s,
-                         int maxLinesPerChunk = 3) {
-  if (!gConnected || !ch) return;
+  const size_t maxPayload = _attPayloadMax();
 
-  int    lineCount = 0;
-  String chunk;
-  chunk.reserve(256);
+  // Split if caller hands us something bigger than ATT payload.
+  size_t offset = 0;
+  while (offset < len) {
+    size_t n = len - offset;
+    if (n > maxPayload) n = maxPayload;
 
-  for (size_t i = 0; i < s.length(); i++) {
-    char c = s[i];
-    chunk += c;
+    ch->setValue((const uint8_t*)(buf + offset), n);
 
-    if (c == '\n') {
-      lineCount++;
-      if (lineCount >= maxLinesPerChunk) {
-        _sendChunk(ch, canNotify, canIndicate, chunk.c_str(), chunk.length());
-        chunk    = "";
-        lineCount = 0;
-      }
-    }
-  }
+    // Keep your original preference order (notify first).
+    // If you want reliability over throughput for dumps, flip this to prefer indicate.
+    if (canNotify) ch->notify();
+    else if (canIndicate) ch->indicate();
 
-  if (chunk.length() > 0) {
-    _sendChunk(ch, canNotify, canIndicate, chunk.c_str(), chunk.length());
+    offset += n;
+
+    // Throttle a bit so the phone/app can keep up (tune as needed).
+    // If you're still dropping, increase this slightly OR switch to indications for dumps.
+    delay(2);
   }
 }
+
+// static void sendInChunks(NimBLECharacteristic* ch,
+//                          bool canNotify,
+//                          bool canIndicate,
+//                          const String& s,
+//                          int maxLinesPerChunk = 3) {
+//   if (!gConnected || !ch) return;
+
+//   const size_t maxPayload = _attPayloadMax();
+
+//   int lineCount = 0;
+//   String chunk;
+//   chunk.reserve((int)maxPayload + 16);
+
+//   for (size_t i = 0; i < s.length(); i++) {
+//     char c = s[i];
+//     chunk += c;
+
+//     if (c == '\n') lineCount++;
+
+//     // Flush if we hit either:
+//     // 1) the MTU-based payload size, OR
+//     // 2) the line-based batching limit.
+//     if (chunk.length() >= maxPayload || lineCount >= maxLinesPerChunk) {
+//       _sendChunk(ch, canNotify, canIndicate, chunk.c_str(), chunk.length());
+//       chunk = "";
+//       lineCount = 0;
+//     }
+//   }
+
+//   if (chunk.length() > 0) {
+//     _sendChunk(ch, canNotify, canIndicate, chunk.c_str(), chunk.length());
+//   }
+// }
+
 
 static inline void sendAccelState(const String& s) {
   if (!(gStateNotify || gStateIndicate) || !gStateChar) return;
@@ -222,16 +340,35 @@ static inline void sendAccelState(const String& s) {
 }
 
 static inline void sendDump(const String& s) {
-  if (!(gCrashNotify || gCrashIndicate) || !gCrashChar) {
-    Serial.println("[BLE] DUMP not sent: not subscribed");
+  if (!gConnected || !gCrashChar) return;
+
+  const bool useIndicate = gCrashIndicate; // requires CCCD 0x0002
+  const bool useNotify   = gCrashNotify;   // requires CCCD 0x0001
+
+  if (!useIndicate && !useNotify) {
+    Serial.println("[BLE] DUMP not sent: client not subscribed");
     return;
   }
+
+  Serial.printf("[BLE] Sending dump using %s (MTU=%u)\n",
+                useIndicate ? "INDICATE" : "NOTIFY", gMTU);
+
   const char* begin = "CRASH_BEGIN\n";
   const char* end   = "CRASH_END\n";
-  _sendChunk(gCrashChar, gCrashNotify, gCrashIndicate, begin, strlen(begin));
-  sendInChunks(gCrashChar, gCrashNotify, gCrashIndicate, s, 3);
-  _sendChunk(gCrashChar, gCrashNotify, gCrashIndicate, end, strlen(end));
+
+  if (useIndicate) {
+    if (!_sendChunkReliable(gCrashChar, true, begin, strlen(begin))) return;
+    sendDumpChunksReliable(gCrashChar, s, 3);
+    (void)_sendChunkReliable(gCrashChar, true, end, strlen(end));
+  } else {
+    _sendChunk(gCrashChar, /*canNotify=*/true, /*canIndicate=*/false, begin, strlen(begin));
+    // (call your MTU-aware chunk sender here using notify)
+    // ...
+    _sendChunk(gCrashChar, /*canNotify=*/true, /*canIndicate=*/false, end, strlen(end));
+  }
 }
+
+
 
 /* ======== Snapshot formatting (128 x 6 raw) ======== */
 static void appendHeader(String& out) {
@@ -249,18 +386,18 @@ static void appendHeader(String& out) {
   out += ", HARD_N="; out += String(hardConsecNeeded);
   out += ", GATE="; out += (requireGyroGate ? "1" : "0");
   out += "\n";
-  out += "Index, ax_raw, ay_raw, az_raw, gx_raw, gy_raw, gz_raw\n";
+  out += "Index., ax_raw, ay_raw, az_raw, gx_raw, gy_raw, gz_raw,\n";
 }
 
 static void appendSampleLine(String& out, int index, const ImuSampleRaw& s) {
   out += String(index);
-  out += ", ";
+  out += "., ";
   out += String((int)s.ax); out += ", ";
   out += String((int)s.ay); out += ", ";
   out += String((int)s.az); out += ", ";
   out += String((int)s.gx); out += ", ";
   out += String((int)s.gy); out += ", ";
-  out += String((int)s.gz);
+  out += String((int)s.gz); out += "," ;
   out += "\n";
 }
 
@@ -351,24 +488,6 @@ static void handleSerialCommands() {
 volatile bool gImuWakeFlag = false;
 void IRAM_ATTR imu_irq_handler() { gImuWakeFlag = true; }
 
-/* ======== Enter deep sleep (manual/auto) ======== */
-static void enterDeepSleep(const char* reason) {
-  Serial.println();
-  Serial.print("[SLEEP] Enter deep sleep (reason: ");
-  Serial.print(reason);
-  Serial.println(")");
-
-  Serial.println("[SLEEP] Configuring IMU Wake-on-Motion...");
-  IMU.startWakeOnMotion(IMU_INT_PIN, imu_irq_handler);
-  delay(20);
-
-  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-  esp_sleep_enable_ext0_wakeup((gpio_num_t)IMU_INT_PIN, 1); // wake on HIGH
-
-  Serial.println("[SLEEP] Going to deep sleep now. Move helmet to wake.");
-  Serial.flush();
-  esp_deep_sleep_start();
-}
 
 /* ======== Trigger evaluation (debounced) ======== */
 static bool shouldTriggerCapture(bool accelHit, bool gyroHit, bool hardHit) {
@@ -394,7 +513,6 @@ void setup() {
   Serial.begin(115200);
   delay(1500);
 
-  pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
   pinMode(IMU_INT_PIN,  INPUT);
 
   Serial.println("Booting HelmetCrashDev (ML window collector) ...");
@@ -427,7 +545,6 @@ void setup() {
                 gyroTriggerDps, gyroConsecNeeded,
                 accelHardTriggerG, hardConsecNeeded);
 
-  gLastMotionMs = millis();
 }
 
 /* ======== Main loop ======== */
@@ -436,15 +553,6 @@ void loop() {
 
   handleSerialCommands();
 
-  /* --- Manual deep sleep via BOOT button --- */
-  static uint32_t bootPressStart = 0;
-  bool bootLow = (digitalRead(BOOT_BTN_PIN) == LOW);
-  if (bootLow) {
-    if (bootPressStart == 0) bootPressStart = now;
-    else if (now - bootPressStart > 500) enterDeepSleep("BOOT button");
-  } else {
-    bootPressStart = 0;
-  }
 
   /* --- IMU sampling --- */
   inv_imu_sensor_event_t evt;
@@ -473,8 +581,7 @@ void loop() {
   float resultantG = sqrtf(ax_g*ax_g + ay_g*ay_g + az_g*az_g);
   float gyroMagDps = sqrtf(gx_dps*gx_dps + gy_dps*gy_dps + gz_dps*gz_dps);
 
-  // motion tracking
-  if (fabsf(resultantG - 1.0f) > STILL_DELTA_G) gLastMotionMs = now;
+
 
   /* --- BLE "current acceleration" update (keep short) --- */
   static uint32_t lastStateMs = 0;
@@ -556,10 +663,7 @@ void loop() {
   preIndex = (preIndex + 1) % PRE_SAMPLES;
   if (!preFull && preIndex == 0) preFull = true;
 
-  /* --- Auto deep sleep after inactivity --- */
-  if ((now - gLastMotionMs) > SLEEP_TIMEOUT_MS) {
-    enterDeepSleep("no motion (2 minutes)");
-  }
+
 
   delay(7); // ~100 Hz loop
 }
