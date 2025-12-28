@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
-"""Clean nRF Connect / BLE logger output into crash windows.
+"""Clean nRF Connect / BLE logger output into crash windows (batch / recursive).
 
-Input:  log file that contains lines like:
+Input:  directory (or single file) containing raw BLE logs with lines like:
   Application: "<payload...>" value received.
 
-Output: file containing only:
+Output: for each input file, a cleaned file containing only:
   CRASH_BEGIN
   Index., ax_raw, ay_raw, az_raw, gx_raw, gy_raw, gz_raw
   <rows...>
   CRASH_END
 
 Keeps only rows inside CRASH_BEGIN..CRASH_END blocks.
+
+Usage: python clean_ble_log.py /path/to/raw_logs /path/to/cleaned_logs
+Multiple Extensions: python clean_ble_log.py raw_logs cleaned_logs --ext .txt --ext .log
 """
 
 from __future__ import annotations
+
+import argparse
 import re
 from pathlib import Path
-import argparse
+from typing import Iterable
+
 
 START_PAT = re.compile(r'Application:\s*"')
 END_PAT   = re.compile(r'"\s*value received\.')
@@ -25,6 +31,7 @@ HEADER_NORM = "Index., ax_raw, ay_raw, az_raw, gx_raw, gy_raw, gz_raw"
 DATA_PAT = re.compile(
     r'^\s*(\d+)\s*(?:\.\s*)?,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,?\s*$'
 )
+
 
 def extract_application_payloads(lines: list[str]) -> list[str]:
     """Extract payload strings that appear inside Application: "<...>" value received."""
@@ -57,6 +64,7 @@ def extract_application_payloads(lines: list[str]) -> list[str]:
                 buf.append(line)
 
     return payloads
+
 
 def clean_payloads(payloads: list[str]) -> list[str]:
     """Keep only CRASH_BEGIN/END and CSV-ish data rows inside crash blocks."""
@@ -94,22 +102,80 @@ def clean_payloads(payloads: list[str]) -> list[str]:
 
     return out_lines
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("input", type=Path, help="Raw BLE log file")
-    ap.add_argument("-o", "--output", type=Path, default=None, help="Output cleaned file")
-    args = ap.parse_args()
 
-    inp: Path = args.input
-    outp: Path = args.output or inp.with_name(inp.stem + "_clean.txt")
+def iter_input_files(inp: Path, exts: set[str]) -> Iterable[Path]:
+    """Yield files to process."""
+    if inp.is_file():
+        if inp.suffix.lower() in exts:
+            yield inp
+        return
 
-    lines = inp.read_text(errors="ignore").splitlines(True)
+    # Directory: recurse
+    for p in inp.rglob("*"):
+        if p.is_file() and p.suffix.lower() in exts:
+            yield p
+
+
+def output_path_for(inp_file: Path, inp_root: Path, out_root: Path) -> Path:
+    """
+    Map input file -> output file path in out_root, preserving relative dirs.
+    Adds '_cleaned' to filename stem.
+    """
+    if inp_root.is_file():
+        rel = Path(inp_file.name)
+    else:
+        rel = inp_file.relative_to(inp_root)
+
+    out_dir = out_root / rel.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    return out_dir / f"{inp_file.stem}_cleaned{inp_file.suffix}"
+
+
+def process_one_file(inp_file: Path, out_file: Path) -> tuple[int, int]:
+    """Process one file; returns (num_payloads, num_output_lines)."""
+    lines = inp_file.read_text(errors="ignore").splitlines(True)
     payloads = extract_application_payloads(lines)
     cleaned = clean_payloads(payloads)
 
-    outp.write_text("\n".join(cleaned) + ("\n" if cleaned else ""), encoding="utf-8")
-    print(f"Wrote {len(cleaned)} lines to {outp}")
+    out_text = "\n".join(cleaned) + ("\n" if cleaned else "")
+    out_file.write_text(out_text, encoding="utf-8")
+    return (len(payloads), len(cleaned))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("input", type=Path, help="Input BLE log file or directory (processed recursively)")
+    ap.add_argument("output_dir", type=Path, help="Output directory for cleaned logs")
+    ap.add_argument(
+        "--ext",
+        action="append",
+        default=[".txt"],
+        help="File extension(s) to include (repeatable). Default: .txt",
+    )
+    args = ap.parse_args()
+
+    inp: Path = args.input
+    out_root: Path = args.output_dir
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    exts = {e.lower() if e.startswith(".") else f".{e.lower()}" for e in args.ext}
+
+    files = list(iter_input_files(inp, exts))
+    if not files:
+        print(f"No input files found in {inp} for extensions: {sorted(exts)}")
+        return 1
+
+    total = 0
+    for f in files:
+        outp = output_path_for(f, inp, out_root)
+        n_payloads, n_lines = process_one_file(f, outp)
+        print(f"[OK] {f} -> {outp} | payloads={n_payloads}, lines={n_lines}")
+        total += 1
+
+    print(f"Done. Cleaned {total} file(s) into: {out_root}")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
