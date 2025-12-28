@@ -60,7 +60,7 @@ static bool preFull  = false;
 /* ======== Trigger thresholds (configurable) ========
    For collecting ML windows, not final crash classification.
 */
-static float accelTriggerG    = 10.0f;   // "soft" accel trigger (debounced)
+static float accelTriggerG    = 4.0f;   // "soft" accel trigger (debounced)
 static float gyroTriggerDps   = 400.0f;  // gyro trigger (debounced)
 
 /* Optional: "hard" accel trigger that bypasses gyro gating (very large hits) */
@@ -70,12 +70,12 @@ static float accelHardTriggerG = 14.0f;
    Require N consecutive samples above threshold.
    At 200 Hz: 4 samples = 20 ms, 6 samples = 30 ms, etc.
 */
-static int accelConsecNeeded = 7;
-static int gyroConsecNeeded  = 7;
+static int accelConsecNeeded = 2;
+static int gyroConsecNeeded  = 4;
 static int hardConsecNeeded  = 129;  // effectively disabled by default
 
 /* If true: soft trigger requires BOTH accel + gyro debounced */
-static bool requireGyroGate = true;
+static bool requireGyroGate = false;
 
 /* Runtime counters */
 static int accelOverCount = 0;
