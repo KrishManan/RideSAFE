@@ -535,7 +535,7 @@ def main():
         tf.keras.callbacks.EarlyStopping(
             monitor="val_auc",
             mode="max",
-            patience=10,
+            patience=50,
             restore_best_weights=True,
         ),
         tf.keras.callbacks.ReduceLROnPlateau(
