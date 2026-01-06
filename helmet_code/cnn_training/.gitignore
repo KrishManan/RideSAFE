@@ -2,3 +2,5 @@
 BLE_logs/
 __pycache__/
 runs/
+testing/
+data/
