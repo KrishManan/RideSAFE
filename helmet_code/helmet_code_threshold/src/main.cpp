@@ -9,6 +9,9 @@
 /* ======== IMU instance (I2C, AP_SDO low → LSB=0 → addr 0x68) ======== */
 ICM42670 IMU(Wire, 0);
 
+/* ======== BLE Server Name ======== */
+#define BLE_NAME    "RideSAFE-Normal-Case"
+
 /* ======== BLE UUIDs ======== */
 #define SVC_UUID        "12345678-1234-1234-1234-1234567890ab"
 #define STATE_TX_UUID   "12345678-1234-1234-1234-1234567890ad"
@@ -47,12 +50,12 @@ constexpr int TE_PIN    = 6;
 constexpr int PROG2_PIN = 7;
 
 /* Crash detection parameters */
-float IMPACT_AXIS_G = 2.0f;
+float IMPACT_AXIS_G = 4.0f;
 
 /* Sample rate settings */
-constexpr uint16_t ACCEL_ODR_HZ = 200;
+constexpr uint16_t ACCEL_ODR_HZ = 100;
 constexpr uint16_t ACCEL_FSR_G  = 16;    // ±16g
-constexpr uint16_t GYRO_ODR_HZ  = 200;
+constexpr uint16_t GYRO_ODR_HZ  = 100;
 constexpr uint16_t GYRO_FSR_DPS = 2000;  // ±2000 dps
 
 /* Raw -> physical units */
@@ -238,8 +241,8 @@ class TxCallbacks : public NimBLECharacteristicCallbacks {
 
 /* ======== BLE setup ======== */
 static void setupBLE() {
-  NimBLEDevice::init("HelmetCrashDev");
-  NimBLEDevice::setDeviceName("HelmetCrashDev");
+  NimBLEDevice::init(BLE_NAME);
+  NimBLEDevice::setDeviceName(BLE_NAME);
   NimBLEDevice::setMTU(185);
 
   gServer = NimBLEDevice::createServer();
@@ -276,7 +279,7 @@ static void setupBLE() {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->enableScanResponse(true);
   adv->addServiceUUID(SVC_UUID);
-  adv->setName("HelmetCrashDev");
+  adv->setName(BLE_NAME);
   adv->start();
 
   Serial.println("BLE advertising started (STATE/CRASH/BATT).");

@@ -22,6 +22,9 @@
 // -----------------------------
 ICM42670 IMU(Wire, 0);
 
+/* ======== BLE Server Name ======== */
+#define BLE_NAME    "RideSAFE-ML"
+
 // -----------------------------
 // BLE UUIDs
 // -----------------------------
@@ -177,8 +180,8 @@ class TxCallbacks : public NimBLECharacteristicCallbacks {
 // BLE setup
 // -----------------------------
 static void setupBLE() {
-  NimBLEDevice::init("HelmetCrashDev");
-  NimBLEDevice::setDeviceName("HelmetCrashDev");
+  NimBLEDevice::init(BLE_NAME);
+  NimBLEDevice::setDeviceName(BLE_NAME);
   NimBLEDevice::setMTU(185);
 
   gServer = NimBLEDevice::createServer();
@@ -207,7 +210,7 @@ static void setupBLE() {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->enableScanResponse(true);
   adv->addServiceUUID(SVC_UUID);
-  adv->setName("HelmetCrashDev");
+  adv->setName(BLE_NAME);
   adv->start();
 
   Serial.println("BLE advertising started (STATE + CRASH).");

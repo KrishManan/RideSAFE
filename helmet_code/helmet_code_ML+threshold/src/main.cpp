@@ -21,11 +21,17 @@
 /* ======== IMU instance (I2C, AP_SDO low → addr 0x68) ======== */
 ICM42670 IMU(Wire, 0);
 
+/* ======== BLE Server Name ======== */
+#define BLE_NAME    "RideSAFE-ML-Threshold"
+
 /* ======== BLE UUIDs ======== */
 #define SVC_UUID        "12345678-1234-1234-1234-1234567890ab"
 #define STATE_TX_UUID   "12345678-1234-1234-1234-1234567890ad"
 #define CRASH_TX_UUID   "12345678-1234-1234-1234-1234567890ae"
 #define BATT_TX_UUID    "12345678-1234-1234-1234-1234567890af"
+
+
+
 
 /* ======== Globals (BLE) ======== */
 static NimBLEServer*          gServer;
@@ -109,11 +115,11 @@ static TriggerConfig MLTrig = {
 };
 
 static TriggerConfig CrashTrig = {
-  /*accelTriggerG*/      8.0f,
+  /*accelTriggerG*/      12.0f,
   /*gyroTriggerDps*/     800.0f,
-  /*accelConsecNeeded*/  1,
+  /*accelConsecNeeded*/  2,
   /*gyroConsecNeeded*/   1,
-  /*requireGyroGate*/    false
+  /*requireGyroGate*/    true
 };
 
 static TriggerState MLState;
@@ -248,8 +254,8 @@ class TxCallbacks : public NimBLECharacteristicCallbacks {
 } gTxCallbacks;
 
 static void setupBLE() {
-  NimBLEDevice::init("HelmetCrashDev");
-  NimBLEDevice::setDeviceName("HelmetCrashDev");
+  NimBLEDevice::init(BLE_NAME);
+  NimBLEDevice::setDeviceName(BLE_NAME);
   NimBLEDevice::setMTU(185);
 
   gServer = NimBLEDevice::createServer();
@@ -274,7 +280,7 @@ static void setupBLE() {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->enableScanResponse(true);
   adv->addServiceUUID(SVC_UUID);
-  adv->setName("HelmetCrashDev");
+  adv->setName(BLE_NAME);
   adv->start();
 
   Serial.println("BLE advertising started (STATE/CRASH/BATT).");
