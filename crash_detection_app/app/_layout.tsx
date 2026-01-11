@@ -4,6 +4,7 @@ import { Tabs } from "expo-router";
 import React from "react";
 import '../global.css';
 import { CrashProvider } from "../providers/CrashProvider";
+import "../providers/crashNotifeeRuntime";
 
 export default function RootLayout() {
   return (

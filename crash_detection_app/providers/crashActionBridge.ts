@@ -1,4 +1,4 @@
-// crashActionBridge.ts
+// providers/crashActionBridge.ts
 type CrashActionHandler = (actionId: "OK" | "HELP" | "open") => void;
 
 let handler: CrashActionHandler | null = null;

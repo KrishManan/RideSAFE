@@ -1,4 +1,4 @@
-// app/device.tsx (or app/(tabs)/device.tsx – adjust path as needed)
+// app/device.tsx
 import React from "react";
 import {
   ActivityIndicator,

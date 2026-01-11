@@ -1,4 +1,4 @@
-// app/(tabs)/emergency.tsx
+// app/emergency.tsx
 import React from "react";
 import {
     Platform,
