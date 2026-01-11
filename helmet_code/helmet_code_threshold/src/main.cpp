@@ -10,7 +10,7 @@
 ICM42670 IMU(Wire, 0);
 
 /* ======== BLE Server Name ======== */
-#define BLE_NAME    "RideSAFE-Normal-Case"
+#define BLE_NAME    "RideSAFE-Test"
 
 /* ======== BLE UUIDs ======== */
 #define SVC_UUID        "12345678-1234-1234-1234-1234567890ab"
