@@ -1,6 +1,7 @@
 <!-- File: ./README.md -->
 
-# RideSAFE: A Low-Power IMU and BLE Platform for Real-Time Crash Detection
+# RideSAFE: Low-Power, Real-Time Helmet Crash Detection with On-Device ML and Bluetooth Low Energy Integration
+
 
 ![RideSAFE System Diagram](./Assets/System_Diagram.jpg)
 
