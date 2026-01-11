@@ -1,0 +1,23 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,9.0.5*%
+%TF.CreationDate,2025-12-12T08:47:08+08:00*%
+%TF.ProjectId,Helmet Crash Detection PCB,48656c6d-6574-4204-9372-617368204465,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Profile,NP*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 9.0.5) date 2025-12-12 08:47:08*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+%TA.AperFunction,Profile*%
+%ADD10C,0.050000*%
+%TD*%
+G04 APERTURE END LIST*
+D10*
+X100000000Y-38000000D02*
+X123000000Y-38000000D01*
+X123000000Y-120000000D01*
+X100000000Y-120000000D01*
+X100000000Y-38000000D01*
+M02*
