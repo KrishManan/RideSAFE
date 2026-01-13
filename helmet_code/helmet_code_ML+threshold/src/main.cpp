@@ -1,5 +1,5 @@
 // IMPORTANT: Must be the FIRST include for Arduino_TensorFlowLite_ESP32
-#include <TensorFlowLite_ESP32.h>  // Arduino_TensorFlowLite_ESP32 :contentReference[oaicite:1]{index=1}
+#include <TensorFlowLite_ESP32.h>
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
@@ -29,9 +29,6 @@ ICM42670 IMU(Wire, 0);
 #define STATE_TX_UUID   "12345678-1234-1234-1234-1234567890ad"
 #define CRASH_TX_UUID   "12345678-1234-1234-1234-1234567890ae"
 #define BATT_TX_UUID    "12345678-1234-1234-1234-1234567890af"
-
-
-
 
 /* ======== Globals (BLE) ======== */
 static NimBLEServer*          gServer;
@@ -118,16 +115,23 @@ static TriggerConfig CrashTrig = {
   /*accelTriggerG*/      12.0f,
   /*gyroTriggerDps*/     800.0f,
   /*accelConsecNeeded*/  2,
-  /*gyroConsecNeeded*/   1,
+  /*gyroConsecNeeded*/   2,
   /*requireGyroGate*/    true
 };
+
+static float gCrashSeqMaxG = 0.0f;
+
 
 static TriggerState MLState;
 static TriggerState CrashState;
 
-/* ======== Cooldown ======== */
-constexpr uint32_t TRIGGER_COOLDOWN_MS = 3000;
-static uint32_t gLastAnyTriggerMs = 0;
+/* ======== Cooldowns ======== */
+// IMPORTANT: Do NOT block the hard-threshold just because ML capture started.
+constexpr uint32_t CRASH_COOLDOWN_MS       = 3000;
+constexpr uint32_t ML_CAPTURE_COOLDOWN_MS  = 3000;
+
+static uint32_t gLastCrashSentMs        = 0;  // when we actually reported a crash (THRESH or ML crash)
+static uint32_t gLastMlCaptureStartMs   = 0;  // when we started ML capture (not a crash yet)
 
 /* ======== Inactivity → deep sleep ======== */
 constexpr float    STILL_DELTA_G     = 0.15f;
@@ -142,6 +146,30 @@ enum class ChargeState : uint8_t {
   FAULT = 3,
   UNKNOWN = 255
 };
+
+static inline int i_max(int a, int b) { return (a > b) ? a : b; }
+static inline int i_min(int a, int b) { return (a < b) ? a : b; }
+
+static void sanitizeTriggerConfigs() {
+  // Ensure sane minimums
+  MLTrig.accelConsecNeeded   = i_max(1, MLTrig.accelConsecNeeded);
+  MLTrig.gyroConsecNeeded    = i_max(1, MLTrig.gyroConsecNeeded);
+  CrashTrig.accelConsecNeeded= i_max(1, CrashTrig.accelConsecNeeded);
+  CrashTrig.gyroConsecNeeded = i_max(1, CrashTrig.gyroConsecNeeded);
+
+  // Ensure ML has "room" so CrashTrig can be strictly lower.
+  if (MLTrig.accelConsecNeeded <= 1) MLTrig.accelConsecNeeded = 2;
+  if (MLTrig.gyroConsecNeeded  <= 1) MLTrig.gyroConsecNeeded  = 2;
+
+  // Force CrashTrig consecutive sample requirements to be LOWER than ML's.
+  CrashTrig.accelConsecNeeded = i_min(CrashTrig.accelConsecNeeded, i_max(1, MLTrig.accelConsecNeeded - 1));
+  CrashTrig.gyroConsecNeeded  = i_min(CrashTrig.gyroConsecNeeded,  i_max(1, MLTrig.gyroConsecNeeded  - 1));
+
+  // If crash requires gyro gate, gyroConsecNeeded must stay >=1
+  if (CrashTrig.requireGyroGate) {
+    CrashTrig.gyroConsecNeeded = i_max(1, CrashTrig.gyroConsecNeeded);
+  }
+}
 
 static void setupADC() {
   analogReadResolution(12);
@@ -263,15 +291,25 @@ static void setupBLE() {
 
   NimBLEService* svc = gServer->createService(SVC_UUID);
 
-  gStateChar = svc->createCharacteristic(STATE_TX_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  gStateChar = svc->createCharacteristic(
+    STATE_TX_UUID,
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
+  );
   gStateChar->setCallbacks(&gTxCallbacks);
   gStateChar->setValue("state_ready");
 
-  gCrashChar = svc->createCharacteristic(CRASH_TX_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  // ✅ CRASH uses INDICATE (reliable delivery via client confirmation)
+  gCrashChar = svc->createCharacteristic(
+    CRASH_TX_UUID,
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::INDICATE
+  );
   gCrashChar->setCallbacks(&gTxCallbacks);
   gCrashChar->setValue("crash_ready");
 
-  gBattChar = svc->createCharacteristic(BATT_TX_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  gBattChar = svc->createCharacteristic(
+    BATT_TX_UUID,
+    NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
+  );
   gBattChar->setCallbacks(&gTxCallbacks);
   gBattChar->setValue("batt_ready");
 
@@ -334,16 +372,13 @@ static inline void sendBattery(const String& s) {
   _sendChunk(gBattChar, gBattNotify, gBattIndicate, s.c_str(), s.length());
 }
 
-static inline void sendCrashInfo(const String& s) {
-  if (!(gCrashNotify || gCrashIndicate) || !gCrashChar) {
-    Serial.println("[BLE] CRASH not sent: not subscribed");
+static inline void sendCrashInfoOneLine(const String& s) {
+  // We expect INDICATE subscription here.
+  if (!gCrashIndicate || !gCrashChar) {
+    Serial.println("[BLE] CRASH not sent: not subscribed for INDICATE");
     return;
   }
-  const char* begin = "CRASH_BEGIN\n";
-  const char* end   = "CRASH_END\n";
-  _sendChunk(gCrashChar, gCrashNotify, gCrashIndicate, begin, strlen(begin));
-  sendInChunks(gCrashChar, gCrashNotify, gCrashIndicate, s, 3);
-  _sendChunk(gCrashChar, gCrashNotify, gCrashIndicate, end, strlen(end));
+  _sendChunk(gCrashChar, /*canNotify*/false, /*canIndicate*/true, s.c_str(), s.length());
 }
 
 /* ======== Deep sleep ======== */
@@ -497,6 +532,51 @@ static float runInferenceOnWindow(const ImuSampleRaw* w128) {
   return y;
 }
 
+static float computeMaxGOnWindow(const ImuSampleRaw* w128) {
+  float maxG = 0.0f;
+  for (int i = 0; i < WINDOW_SAMPLES; i++) {
+    float ax_g = (float)w128[i].ax * ACCEL_SCALE_G_PER_LSB;
+    float ay_g = (float)w128[i].ay * ACCEL_SCALE_G_PER_LSB;
+    float az_g = (float)w128[i].az * ACCEL_SCALE_G_PER_LSB;
+    float g = sqrtf(ax_g*ax_g + ay_g*ay_g + az_g*az_g);
+    if (g > maxG) maxG = g;
+  }
+  return maxG;
+}
+
+static String buildCrashLineML(float gmax, float pCrash) {
+  float pNon = 1.0f - pCrash;
+
+  String s;
+  s.reserve(160);
+  s  = "CRASH DETECTED MAX_G: ";
+  s += String(gmax, 2);
+  s += "G REASON: ML INFO: P(C)=";
+  s += String(pCrash, 4);
+  s += " P(NC)=";
+  s += String(pNon, 4);
+  return s;
+}
+
+static String buildCrashLineThreshold(float gmax) {
+  String s;
+  s.reserve(200);
+  s  = "CRASH DETECTED MAX_G: ";
+  s += String(gmax, 2);
+  s += "G REASON: Threshold INFO: AT=";
+  s += String(CrashTrig.accelTriggerG, 2);
+  s += ", GT=";
+  s += String(CrashTrig.gyroTriggerDps, 1);
+  s += ", AN=";
+  s += String(CrashTrig.accelConsecNeeded);
+  s += ", GN=";
+  s += String(CrashTrig.gyroConsecNeeded);
+  s += ", GATE=";
+  s += String(CrashTrig.requireGyroGate ? 1 : 0);
+  return s;
+}
+
+
 /* ======== ML capture state ======== */
 static bool   mlCaptureInProgress = false;
 static int    mlPostRemaining     = 0;
@@ -564,7 +644,10 @@ void setup() {
     while (1) delay(1000);
   }
 
-  Serial.println("Trigger configs:");
+  // ✅ Enforce "Crash consec < ML consec"
+  sanitizeTriggerConfigs();
+
+  Serial.println("Trigger configs (sanitized):");
   Serial.printf("  ML:    a>=%.2fg (N=%d) %s gyro>=%.0f (N=%d)\n",
                 MLTrig.accelTriggerG, MLTrig.accelConsecNeeded,
                 MLTrig.requireGyroGate ? "AND" : "OR",
@@ -670,49 +753,52 @@ void loop() {
     stateCounter = 0;
   }
 
-  /* --- G) Trigger logic: Crash thresholds first, then ML --- */
-  const bool cooldownOk = (nowMs - gLastAnyTriggerMs) >= TRIGGER_COOLDOWN_MS;
+  /* --- G) Trigger logic: THRESH FIRST, ALWAYS --- */
+  const bool crashCooldownOk = (nowMs - gLastCrashSentMs) >= CRASH_COOLDOWN_MS;
+  const bool mlCooldownOk    = (nowMs - gLastMlCaptureStartMs) >= ML_CAPTURE_COOLDOWN_MS;
 
-  // If CrashTrig hits while ML capture is running, we immediately declare crash and abort ML.
-  if (cooldownOk) {
+  // Allow threshold evaluation even during ML capture (so it can interrupt),
+  // but still respect crash cooldown to avoid spamming.
+  const bool allowCrashEval = crashCooldownOk || mlCaptureInProgress;
+
+  if (allowCrashEval) {
     bool cAccelHit = (resultantG >= CrashTrig.accelTriggerG);
     bool cGyroHit  = (gyroMagDps >= CrashTrig.gyroTriggerDps);
 
-    if (evalTrigger(CrashTrig, CrashState, cAccelHit, cGyroHit)) {
-      gLastAnyTriggerMs = nowMs;
+    // Track peak G while accel is "in streak" (resets when streak breaks)
+    if (cAccelHit) gCrashSeqMaxG = fmaxf(gCrashSeqMaxG, resultantG);
+    else gCrashSeqMaxG = 0.0f;
 
-      // Abort ML capture if it was happening
+    if (evalTrigger(CrashTrig, CrashState, cAccelHit, cGyroHit)) {
+      gLastCrashSentMs = nowMs;
+
       mlCaptureInProgress = false;
       mlPostRemaining = 0;
 
-      // Build crash message (NO window/snapshot)
-      String msg;
-      msg.reserve(220);
-      msg  = "CRASH\n";
-      msg += "Reason: THRESH\n";
-      msg += "a="; msg += String(resultantG, 3); msg += "g (thr="; msg += String(CrashTrig.accelTriggerG, 2);
-      msg += ", N="; msg += String(CrashTrig.accelConsecNeeded); msg += ") ";
-      msg += (CrashTrig.requireGyroGate ? "AND " : "OR ");
-      msg += "gyro="; msg += String(gyroMagDps, 1); msg += "dps (thr="; msg += String(CrashTrig.gyroTriggerDps, 0);
-      msg += ", N="; msg += String(CrashTrig.gyroConsecNeeded); msg += ")\n";
+      float gmax = (gCrashSeqMaxG > 0.0f) ? gCrashSeqMaxG : resultantG;
+      gCrashSeqMaxG = 0.0f;
+
+      String line = buildCrashLineThreshold(gmax);
 
       Serial.println("\n*** CRASH (THRESH) ***");
-      Serial.print(msg);
-      sendCrashInfo(msg);
+      Serial.println(line);
+      sendCrashInfoOneLine(line);
 
       resetTriggerState(CrashState);
       resetTriggerState(MLState);
-      return; // done this sample
+      return;
     }
   }
 
+
   // ML trigger (only if not already capturing)
-  if (!mlCaptureInProgress && preFull && cooldownOk) {
+  if (!mlCaptureInProgress && preFull && mlCooldownOk && crashCooldownOk) {
     bool mAccelHit = (resultantG >= MLTrig.accelTriggerG);
     bool mGyroHit  = (gyroMagDps >= MLTrig.gyroTriggerDps);
 
     if (evalTrigger(MLTrig, MLState, mAccelHit, mGyroHit)) {
-      gLastAnyTriggerMs = nowMs;
+      // NOTE: This is NOT a crash yet, so do NOT touch gLastCrashSentMs.
+      gLastMlCaptureStartMs = nowMs;
 
       mlCaptureInProgress = true;
       mlPostRemaining = POST_SAMPLES - 1;
@@ -731,14 +817,19 @@ void loop() {
       windowWriteIdx = PRE_SAMPLES + 1;
 
       resetTriggerState(MLState);
-      resetTriggerState(CrashState);
+      // Do NOT reset CrashState here; keep it able to trigger during capture.
+      // resetTriggerState(CrashState);
 
-      Serial.printf("\n*** ML TRIGGERED: a=%.2fg gyro=%.0f dps (capturing 128) ***\n", mlTrigAccel, mlTrigGyro);
+      Serial.printf("\n*** ML TRIGGERED: a=%.2fg gyro=%.0f dps (capturing 128) ***\n",
+                    mlTrigAccel, mlTrigGyro);
     }
   }
 
   /* --- H) Continue ML 128-window capture and inference --- */
   if (mlCaptureInProgress) {
+    // Still allow CrashState to accumulate during capture:
+    // (Crash evaluation is above; CrashState is not reset here.)
+
     if (mlPostRemaining > 0) {
       if (windowWriteIdx < WINDOW_SAMPLES) windowBuf[windowWriteIdx++] = raw;
       mlPostRemaining--;
@@ -759,24 +850,23 @@ void loop() {
                     (unsigned long)infer_us, pCrash, pNon, isCrash ? "CRASH" : "NO_CRASH");
 
       if (isCrash) {
-        // Build crash message (NO window/snapshot)
-        String msg;
-        msg.reserve(260);
-        msg  = "CRASH\n";
-        msg += "Reason: ML\n";
-        msg += "t="; msg += String((unsigned long)infer_us); msg += "us, ";
-        msg += "pC="; msg += String(pCrash, 4);
-        msg += ", pN="; msg += String(pNon, 4);
-        msg += "\ntrig a="; msg += String(mlTrigAccel, 3); msg += "g, ";
-        msg += "gyro="; msg += String(mlTrigGyro, 1); msg += "dps\n";
-        msg += "MLthr a="; msg += String(MLTrig.accelTriggerG, 2); msg += "g(N="; msg += String(MLTrig.accelConsecNeeded); msg += ") ";
-        msg += (MLTrig.requireGyroGate ? "AND " : "OR ");
-        msg += "gyro="; msg += String(MLTrig.gyroTriggerDps, 0); msg += "dps(N="; msg += String(MLTrig.gyroConsecNeeded); msg += ")\n";
+        gLastCrashSentMs = nowMs;
+
+        float gmax = computeMaxGOnWindow(windowBuf);
+
+        // Message format
+        String line = buildCrashLineML(gmax, pCrash);
 
         Serial.println("\n*** CRASH (ML) ***");
-        Serial.print(msg);
-        sendCrashInfo(msg);
+        Serial.println(line);
+        sendCrashInfoOneLine(line);
       }
+
+      // After inference cycle ends, clear ML state counts.
+      resetTriggerState(MLState);
+      // Keep CrashState from sticking around too long after capture ends
+      // (optional, but usually safe to reset here).
+      resetTriggerState(CrashState);
     }
   }
 
