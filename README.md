@@ -23,7 +23,7 @@ Urban delivery riders face high crash risk while relying on minimal protection b
 - **[Images/](./Images/)** — diagrams and figures used in documentation/posters.
 
 ### Research Paper
-**[Research Paper (PDF)](.\Assets\RideSAFE_Research_Paper.pdf)**
+**[Research Paper (PDF)](./Assets/RideSAFE_Research_Paper.pdf)**
 
 ## Quick Start
 ### 1) Run the Mobile App
