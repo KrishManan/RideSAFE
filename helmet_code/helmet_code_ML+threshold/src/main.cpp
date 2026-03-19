@@ -22,7 +22,7 @@
 ICM42670 IMU(Wire, 0);
 
 /* ======== BLE Server Name ======== */
-#define BLE_NAME    "RideSAFE-ML-Threshold"
+#define BLE_NAME    "RideSAFE-Helmet-ML-Threshold"
 
 /* ======== BLE UUIDs ======== */
 #define SVC_UUID        "12345678-1234-1234-1234-1234567890ab"
@@ -104,15 +104,15 @@ struct TriggerState {
 
 // ====== USER TUNABLES ======
 static TriggerConfig MLTrig = {
-  /*accelTriggerG*/      4.0f,
+  /*accelTriggerG*/      6.0f,
   /*gyroTriggerDps*/     400.0f,
-  /*accelConsecNeeded*/  2,
-  /*gyroConsecNeeded*/   4,
+  /*accelConsecNeeded*/  3,
+  /*gyroConsecNeeded*/   3,
   /*requireGyroGate*/    false
 };
 
 static TriggerConfig CrashTrig = {
-  /*accelTriggerG*/      12.0f,
+  /*accelTriggerG*/      20.0f,
   /*gyroTriggerDps*/     800.0f,
   /*accelConsecNeeded*/  2,
   /*gyroConsecNeeded*/   2,

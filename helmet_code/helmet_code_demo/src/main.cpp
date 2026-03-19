@@ -109,18 +109,18 @@ struct TriggerState {
 
 // ====== USER TUNABLES ======
 static TriggerConfig MLTrig = {
-  /*accelTriggerG*/      6.0f,
+  /*accelTriggerG*/      4.0f,
   /*gyroTriggerDps*/     400.0f,
-  /*accelConsecNeeded*/  3,
-  /*gyroConsecNeeded*/   3,
+  /*accelConsecNeeded*/  2,
+  /*gyroConsecNeeded*/   2,
   /*requireGyroGate*/    false
 };
 
 static TriggerConfig CrashTrig = {
   /*accelTriggerG*/      14.0f,
   /*gyroTriggerDps*/     800.0f,
-  /*accelConsecNeeded*/  2,
-  /*gyroConsecNeeded*/   2,
+  /*accelConsecNeeded*/  1,
+  /*gyroConsecNeeded*/   1,
   /*requireGyroGate*/    true
 };
 
