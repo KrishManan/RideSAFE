@@ -1,6 +1,7 @@
 // providers/CrashProvider.tsx
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Geolocation from "@react-native-community/geolocation";
+import Constants from "expo-constants";
 import { Buffer } from "buffer";
 import React, {
   createContext,
@@ -31,6 +32,20 @@ import RNImmediatePhoneCall from "react-native-immediate-phone-call";
 import { SendDirectSms } from "react-native-send-direct-sms";
 import notifee, { EventType } from "@notifee/react-native";
 
+import { createCandidateEvent } from "../lib/pilotEventAdapter";
+import { exportShiftAsJson } from "../lib/pilotExport";
+import { createLocalId } from "../lib/pilotIds";
+import {
+  defaultPilotSettings,
+  loadActiveShiftId,
+  loadPilotSettings,
+  loadShiftById as loadStoredShiftById,
+  loadShiftIndex,
+  saveActiveShiftId,
+  savePilotSettings,
+  saveShift,
+} from "../lib/pilotStorage";
+import { EventLabel, ShiftSession, ShiftSummary } from "../types/pilot";
 import {
   setCrashActionHandler,
   crashActionFromNotification,
@@ -69,6 +84,8 @@ const normalizeUuid = (uuid: string | null | undefined) =>
 const getDeviceName = (device: Device) =>
   device.name || (device as any).localName || "Unnamed device";
 
+const APP_VERSION = Constants.expoConfig?.version ?? null;
+
 // Single global BleManager instance
 const manager = new BleManager();
 
@@ -86,6 +103,27 @@ export interface CrashContextValue {
   emergencyMessage: string;
   setEmergencyNumber: (val: string) => void;
   setEmergencyMessage: (val: string) => void;
+
+  pilotModeEnabled: boolean;
+  setPilotModeEnabled: (enabled: boolean) => Promise<boolean>;
+  activeShift: ShiftSession | null;
+  completedShiftSummaries: ShiftSummary[];
+  unlabeledEventCount: number;
+  startShift: () => Promise<ShiftSession | null>;
+  endShift: () => Promise<ShiftSession | null>;
+  finalizeShiftReview: (
+    shiftId: string,
+    options?: { allowIncomplete?: boolean }
+  ) => Promise<ShiftSession | null>;
+  labelEvent: (
+    shiftId: string,
+    eventId: string,
+    label: EventLabel | null
+  ) => Promise<ShiftSession | null>;
+  getShiftById: (shiftId: string) => Promise<ShiftSession | null>;
+  exportShift: (
+    shiftId: string
+  ) => Promise<{ exportedAt: string; fileUri: string; fileName: string } | null>;
 
   logLines: string[];
 
@@ -121,6 +159,14 @@ type SavedLocation = {
   accuracy?: number;
   timestamp: number; // ms
 };
+
+function recountShift(shift: ShiftSession): ShiftSession {
+  return {
+    ...shift,
+    eventCount: shift.events.length,
+    unlabeledEventCount: shift.events.filter((event) => !event.label).length,
+  };
+}
 
 const SMS_MAX_LEN = 100;
 
@@ -296,6 +342,11 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   const [emergencyMessage, setEmergencyMessage] = useState(
     "Hi, this is an automated message from RideSAFE. A crash was detected; please check on me."
   );
+  const [pilotModeEnabled, setPilotModeEnabledState] = useState(false);
+  const [activeShift, setActiveShiftState] = useState<ShiftSession | null>(null);
+  const [completedShiftSummaries, setCompletedShiftSummaries] = useState<
+    ShiftSummary[]
+  >([]);
 
   // Always-current refs
   const emergencyNumberRef = useRef("");
@@ -314,10 +365,43 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   // Crash UI state
   const [crashPromptVisible, setCrashPromptVisible] = useState(false);
   const appStateRef = useRef(AppState.currentState);
+  const pilotModeEnabledRef = useRef(false);
+  const activeShiftRef = useRef<ShiftSession | null>(null);
 
   const appendLog = useCallback((line: string) => {
     setLogLines((prev) => [line, ...prev].slice(0, 300));
   }, []);
+
+  const applyActiveShift = useCallback((shift: ShiftSession | null) => {
+    activeShiftRef.current = shift;
+    setActiveShiftState(shift);
+  }, []);
+
+  const refreshShiftIndex = useCallback(async () => {
+    const summaries = await loadShiftIndex();
+    setCompletedShiftSummaries(
+      summaries.filter((summary) => summary.status !== "active")
+    );
+  }, []);
+
+  const persistShiftAndSync = useCallback(
+    async (shift: ShiftSession) => {
+      const normalized = recountShift(shift);
+      await saveShift(normalized);
+
+      if (normalized.status === "active") {
+        await saveActiveShiftId(normalized.shiftId);
+        applyActiveShift(normalized);
+      } else if (activeShiftRef.current?.shiftId === normalized.shiftId) {
+        await saveActiveShiftId(null);
+        applyActiveShift(null);
+      }
+
+      await refreshShiftIndex();
+      return normalized;
+    },
+    [applyActiveShift, refreshShiftIndex]
+  );
 
   useEffect(() => {
     emergencyNumberRef.current = emergencyNumber;
@@ -326,6 +410,10 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     emergencyMessageRef.current = emergencyMessage;
   }, [emergencyMessage]);
+
+  useEffect(() => {
+    pilotModeEnabledRef.current = pilotModeEnabled;
+  }, [pilotModeEnabled]);
 
   const clearCrashTimeout = useCallback(() => {
     if (crashTimeoutRef.current) {
@@ -351,14 +439,17 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     })();
   }, [appendLog]);
 
-  // Load emergency contact info from AsyncStorage
+  // Load persisted settings and pilot state
   useEffect(() => {
-    const loadEmergencySettings = async () => {
+    const loadPersistedState = async () => {
       try {
-        const [savedNumber, savedMessage] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEYS.emergencyNumber),
-          AsyncStorage.getItem(STORAGE_KEYS.emergencyMessage),
-        ]);
+        const [savedNumber, savedMessage, pilotSettings, activeShiftId] =
+          await Promise.all([
+            AsyncStorage.getItem(STORAGE_KEYS.emergencyNumber),
+            AsyncStorage.getItem(STORAGE_KEYS.emergencyMessage),
+            loadPilotSettings(),
+            loadActiveShiftId(),
+          ]);
 
         if (savedNumber) {
           setEmergencyNumber(savedNumber);
@@ -369,18 +460,33 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           emergencyMessageRef.current = savedMessage;
         }
 
-        if (savedNumber || savedMessage) {
-          appendLog("🔁 Loaded emergency contact settings from storage.");
+        const resolvedPilotSettings = pilotSettings ?? defaultPilotSettings();
+        const isPilot = resolvedPilotSettings.mode === "pilot";
+        setPilotModeEnabledState(isPilot);
+        pilotModeEnabledRef.current = isPilot;
+
+        await refreshShiftIndex();
+
+        if (activeShiftId) {
+          const storedShift = await loadStoredShiftById(activeShiftId);
+          if (storedShift?.status === "active") {
+            applyActiveShift(recountShift(storedShift));
+            appendLog(`Pilot shift resumed after relaunch: ${storedShift.shiftId}`);
+          } else {
+            await saveActiveShiftId(null);
+          }
         }
+
+        appendLog("Loaded app settings from storage.");
       } catch (e: any) {
         appendLog(
-          `⚠️ Failed to load stored emergency settings: ${e?.message ?? String(e)}`
+          `⚠️ Failed to load stored app settings: ${e?.message ?? String(e)}`
         );
       }
     };
 
-    void loadEmergencySettings();
-  }, [appendLog]);
+    void loadPersistedState();
+  }, [appendLog, applyActiveShift, refreshShiftIndex]);
 
   // Persist emergencyNumber
   useEffect(() => {
@@ -414,6 +520,217 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     };
     void saveMessage();
   }, [emergencyMessage, appendLog]);
+
+  const getShiftById = useCallback(async (shiftId: string) => {
+    if (activeShiftRef.current?.shiftId === shiftId) {
+      return activeShiftRef.current;
+    }
+
+    return loadStoredShiftById(shiftId);
+  }, []);
+
+  const setPilotModeEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled && activeShiftRef.current) {
+        appendLog("Pilot mode cannot be disabled while a shift is active.");
+        return false;
+      }
+
+      await savePilotSettings({
+        schemaVersion: "pilot_settings_v1",
+        mode: enabled ? "pilot" : "standard",
+        exportFormat: "json",
+        updatedAt: new Date().toISOString(),
+      });
+
+      setPilotModeEnabledState(enabled);
+      pilotModeEnabledRef.current = enabled;
+      appendLog(`Operating mode set to ${enabled ? "pilot" : "standard"}.`);
+      return true;
+    },
+    [appendLog]
+  );
+
+  const startShift = useCallback(async () => {
+    if (!pilotModeEnabledRef.current) {
+      appendLog("Start shift ignored because pilot mode is disabled.");
+      return null;
+    }
+
+    if (activeShiftRef.current) {
+      appendLog(`Shift already active: ${activeShiftRef.current.shiftId}`);
+      return activeShiftRef.current;
+    }
+
+    const now = new Date().toISOString();
+    const device = connectedDeviceRef.current;
+    const shift: ShiftSession = {
+      schemaVersion: "shift_session_v1",
+      shiftId: createLocalId("shift"),
+      status: "active",
+      startedAt: now,
+      endedAt: null,
+      reviewedAt: null,
+      exportedAt: null,
+      lastExportFileName: null,
+      riderId: null,
+      deviceIdAtStart: device?.id ?? null,
+      deviceNameAtStart: device ? getDeviceName(device) : null,
+      appVersion: APP_VERSION,
+      firmwareVersionAtStart: null,
+      eventCount: 0,
+      unlabeledEventCount: 0,
+      events: [],
+    };
+
+    const savedShift = await persistShiftAndSync(shift);
+    appendLog(`Pilot shift started: ${savedShift.shiftId}`);
+    return savedShift;
+  }, [appendLog, persistShiftAndSync]);
+
+  const endShift = useCallback(async () => {
+    const currentShift = activeShiftRef.current;
+    if (!currentShift) {
+      appendLog("End shift ignored because no pilot shift is active.");
+      return null;
+    }
+
+    const updated = await persistShiftAndSync({
+      ...currentShift,
+      status: "ended_pending_review",
+      endedAt: new Date().toISOString(),
+    });
+
+    appendLog(`Pilot shift ended: ${updated.shiftId}`);
+    return updated;
+  }, [appendLog, persistShiftAndSync]);
+
+  const labelEvent = useCallback(
+    async (shiftId: string, eventId: string, label: EventLabel | null) => {
+      const shift = await getShiftById(shiftId);
+      if (!shift) return null;
+
+      const nextEvents = shift.events.map((event) =>
+        event.eventId === eventId
+          ? {
+              ...event,
+              label,
+              labelUpdatedAt: label ? new Date().toISOString() : null,
+            }
+          : event
+      );
+
+      const updatedShift = await persistShiftAndSync({
+        ...shift,
+        events: nextEvents,
+      });
+
+      appendLog(`Pilot event labeled: ${eventId}`);
+      return updatedShift;
+    },
+    [appendLog, getShiftById, persistShiftAndSync]
+  );
+
+  const finalizeShiftReview = useCallback(
+    async (
+      shiftId: string,
+      options?: {
+        allowIncomplete?: boolean;
+      }
+    ) => {
+      const shift = await getShiftById(shiftId);
+      if (!shift) return null;
+
+      const normalized = recountShift(shift);
+      if (normalized.unlabeledEventCount > 0 && !options?.allowIncomplete) {
+        appendLog(
+          `Shift ${shiftId} still has ${normalized.unlabeledEventCount} unlabeled events.`
+        );
+        return null;
+      }
+
+      const updated = await persistShiftAndSync({
+        ...normalized,
+        status: "completed",
+        reviewedAt: new Date().toISOString(),
+      });
+
+      appendLog(`Pilot shift review finalized: ${updated.shiftId}`);
+      return updated;
+    },
+    [appendLog, getShiftById, persistShiftAndSync]
+  );
+
+  const exportShift = useCallback(
+    async (shiftId: string) => {
+      const shift = await getShiftById(shiftId);
+      if (!shift || shift.status === "active") {
+        appendLog(`Export skipped for shift ${shiftId}.`);
+        return null;
+      }
+
+      const result = await exportShiftAsJson({
+        shift: recountShift(shift),
+        appVersion: APP_VERSION,
+      });
+
+      await persistShiftAndSync({
+        ...shift,
+        exportedAt: result.exportedAt,
+        lastExportFileName: result.fileName,
+      });
+
+      appendLog(`Pilot shift exported: ${result.fileName}`);
+      return result;
+    },
+    [appendLog, getShiftById, persistShiftAndSync]
+  );
+
+  const recordPilotEvent = useCallback(
+    async (rawPayload: string) => {
+      const shift = activeShiftRef.current;
+      if (!shift) {
+        appendLog("Candidate event received outside an active shift; not saved.");
+        return null;
+      }
+
+      const nextEvent = createCandidateEvent(
+        {
+          shiftId: shift.shiftId,
+          rawPayload,
+          deviceId: connectedDeviceRef.current?.id ?? null,
+          deviceName: connectedDeviceRef.current
+            ? getDeviceName(connectedDeviceRef.current)
+            : null,
+          latestStateSnapshot: latestStateValue,
+          batteryPercentSnapshot: batteryPercent,
+          batteryChargingSnapshot: isBatteryCharging,
+          appVersion: APP_VERSION,
+          firmwareVersion: null,
+        },
+        shift.events
+      );
+
+      const updatedShift = await persistShiftAndSync({
+        ...shift,
+        events: [...shift.events, nextEvent],
+      });
+
+      appendLog(
+        `Pilot candidate event saved: ${nextEvent.eventId}${
+          nextEvent.duplicateSuspected ? " (duplicate suspected)" : ""
+        }`
+      );
+      return updatedShift;
+    },
+    [
+      appendLog,
+      batteryPercent,
+      isBatteryCharging,
+      latestStateValue,
+      persistShiftAndSync,
+    ]
+  );
 
   const requestLocationPermission = useCallback(async () => {
     if (Platform.OS !== "android") return true;
@@ -784,6 +1101,26 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     setCrashPromptVisible(true);
   }, [appendLog, clearCrashTimeout, triggerEmergencyActions]);
 
+  const handleIncomingCrashPayload = useCallback(
+    async (decodedPayload: string) => {
+      if (pilotModeEnabledRef.current) {
+        appendLog(`Pilot candidate event received: "${decodedPayload}"`);
+        if (activeShiftRef.current) {
+          await recordPilotEvent(decodedPayload);
+        } else {
+          appendLog(
+            "Pilot mode is enabled but no shift is active; candidate event captured in logs only."
+          );
+        }
+        return;
+      }
+
+      appendLog(`💥 crash detected: "${decodedPayload}"`);
+      beginCrashFlow();
+    },
+    [appendLog, beginCrashFlow, recordPilotEvent]
+  );
+
   // Init / cleanup BleManager + AppState resume logic
   useEffect(() => {
     manager.setLogLevel(LogLevel.Verbose);
@@ -797,7 +1134,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         stopForegroundLocationWatch();
       }
 
-      if (next === "active") {
+      if (next === "active" && !pilotModeEnabledRef.current) {
         (async () => {
           try {
             // 1) If headless timeout requested a call, do it now (foreground)
@@ -1124,8 +1461,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
               if (!characteristic?.value) return;
 
               const decoded = decodeValue(characteristic).trim();
-              appendLog(`💥 crash detected: "${decoded}"`);
-              beginCrashFlow();
+              void handleIncomingCrashPayload(decoded);
             }
           );
         }
@@ -1190,7 +1526,13 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         appendLog(`❌ Connection error: ${e?.message ?? String(e)}`);
       }
     },
-    [appendLog, autoReconnectToLastDevice, beginCrashFlow, parseBatteryStatus, stopScan]
+    [
+      appendLog,
+      autoReconnectToLastDevice,
+      handleIncomingCrashPayload,
+      parseBatteryStatus,
+      stopScan,
+    ]
   );
 
   const disconnect = useCallback(async () => {
@@ -1243,6 +1585,17 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     emergencyMessage,
     setEmergencyNumber,
     setEmergencyMessage,
+    pilotModeEnabled,
+    setPilotModeEnabled,
+    activeShift,
+    completedShiftSummaries,
+    unlabeledEventCount: activeShift?.unlabeledEventCount ?? 0,
+    startShift,
+    endShift,
+    finalizeShiftReview,
+    labelEvent,
+    getShiftById,
+    exportShift,
     logLines,
     startScan,
     stopScan,

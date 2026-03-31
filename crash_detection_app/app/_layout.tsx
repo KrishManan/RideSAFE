@@ -56,6 +56,18 @@ export default function RootLayout() {
             ),
           }}
         />
+        <Tabs.Screen
+          name="pilot-review"
+          options={{
+            href: null,
+          }}
+        />
+        <Tabs.Screen
+          name="pilot-shifts"
+          options={{
+            href: null,
+          }}
+        />
       </Tabs>
     </CrashProvider>
   );
