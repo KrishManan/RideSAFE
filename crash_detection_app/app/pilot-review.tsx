@@ -67,6 +67,11 @@ export default function PilotReviewScreen() {
   const handleFinalize = async () => {
     if (!shift) return;
 
+    if (shift.status === "completed") {
+      router.push("/");
+      return;
+    }
+
     if (shift.status === "active") {
       router.push("/");
       return;
@@ -111,14 +116,43 @@ export default function PilotReviewScreen() {
   const handleExport = async () => {
     if (!shift) return;
 
-    try {
-      const result = await exportShift(shift.shiftId);
-      if (result) {
-        await refreshShift();
-        Alert.alert("Export complete", `Saved ${result.fileName}`);
+    if (shift.status === "active") {
+      return;
+    }
+
+    const runExport = async () => {
+      try {
+        const result = await exportShift(shift.shiftId);
+        if (result) {
+          await refreshShift();
+          Alert.alert("Export complete", `Saved ${result.fileName}`);
+        }
+      } catch (error: any) {
+        Alert.alert("Export failed", error?.message ?? String(error));
       }
-    } catch (error: any) {
-      Alert.alert("Export failed", error?.message ?? String(error));
+    };
+
+    if (shift.unlabeledEventCount > 0) {
+      Alert.alert(
+        "Export with unlabeled events?",
+        `${shift.unlabeledEventCount} events are still unlabeled. You can export anyway or go back and label them first.`,
+        [
+          { text: "Keep Reviewing", style: "cancel" },
+          {
+            text: "Export Anyway",
+            onPress: () => {
+              void runExport();
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    try {
+      await runExport();
+    } catch {
+      // runExport already handles user-facing errors
     }
   };
 
@@ -187,12 +221,14 @@ export default function PilotReviewScreen() {
           </Pressable>
         )}
 
-        <Pressable
-          className="rounded-full border border-accent px-4 py-3"
-          onPress={handleExport}
-        >
-          <Text className="text-sm font-semibold text-white">Export JSON</Text>
-        </Pressable>
+        {shift.status !== "active" && (
+          <Pressable
+            className="rounded-full border border-accent px-4 py-3"
+            onPress={handleExport}
+          >
+            <Text className="text-sm font-semibold text-white">Export JSON</Text>
+          </Pressable>
+        )}
 
         <Pressable
           className="rounded-full border border-dark-100 px-4 py-3"
