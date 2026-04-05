@@ -389,6 +389,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     {}
   );
   const currentWindowAssemblyKeyRef = useRef<string | null>(null);
+  const crashPayloadChainRef = useRef<Promise<void>>(Promise.resolve());
 
   const appendLog = useCallback((line: string) => {
     setLogLines((prev) => [line, ...prev].slice(0, 300));
@@ -983,9 +984,12 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         deviceId: connectedDeviceRef.current?.id ?? null,
         firmwareEventSeq: message.seq,
         eventId: previousAssembly?.eventId ?? null,
-        encoding: message.encoding ?? previousAssembly?.encoding ?? null,
-        expectedSamples: message.samples ?? previousAssembly?.expectedSamples ?? null,
-        expectedFeatures: message.features ?? previousAssembly?.expectedFeatures ?? null,
+        encoding:
+          message.encoding ??
+          previousAssembly?.encoding ??
+          "i16_le_hex_ax_ay_az_gx_gy_gz",
+        expectedSamples: message.samples ?? previousAssembly?.expectedSamples ?? 128,
+        expectedFeatures: message.features ?? previousAssembly?.expectedFeatures ?? 6,
         expectedChunks: null,
         receivedChunks: new Map<number, string>(),
         endReceived: false,
@@ -1886,7 +1890,20 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
               if (!characteristic?.value) return;
 
               const decoded = decodeValue(characteristic).trim();
-              void handleIncomingCrashPayload(decoded);
+              crashPayloadChainRef.current = crashPayloadChainRef.current
+                .catch(() => undefined)
+                .then(async () => {
+                  await handleIncomingCrashPayload(decoded);
+                })
+                .catch((queueError) => {
+                  appendLog(
+                    `⚠️ Pilot CRASH payload handling failed: ${
+                      queueError instanceof Error
+                        ? queueError.message
+                        : String(queueError)
+                    }`
+                  );
+                });
             }
           );
         }

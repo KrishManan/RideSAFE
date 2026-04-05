@@ -146,6 +146,8 @@ struct PilotCandidateEvent {
   uint8_t battery_soc;
   bool battery_charging;
   bool pending_delivery;
+  bool has_window;
+  ImuSampleRaw window[WINDOW_SAMPLES];
 };
 
 constexpr size_t PILOT_EVENT_QUEUE_CAPACITY = 8;
@@ -373,48 +375,60 @@ static bool canSendCrashIndicationNow() {
   return gConnected && gCrashIndicate && gCrashChar && !gCrashIndicationInFlight;
 }
 
+static const char* WINDOW_ENCODING = "i16_le_hex_ax_ay_az_gx_gy_gz";
+
 static String buildCrashPayload(const PilotCandidateEvent& event) {
   String payload;
-  payload.reserve(512);
+  payload.reserve(160);
   payload  = "CANDIDATE_EVENT|v=1";
-  payload += "|seq=";
+  payload += "|s=";
   payload += String(event.seq_no);
-  payload += "|uptime_ms=";
+  payload += "|u=";
   payload += String(event.uptime_ms);
-  payload += "|max_g=";
+  payload += "|g=";
   payload += String(event.max_g, 2);
-  payload += "|trigger_accel_g=";
+  payload += "|ta=";
   payload += String(event.trigger_accel_g, 2);
-  payload += "|trigger_gyro_dps=";
+  payload += "|tg=";
   payload += String(event.trigger_gyro_dps, 1);
-  payload += "|p_crash=";
+  payload += "|pc=";
   payload += String(event.p_crash, 4);
-  payload += "|p_non_crash=";
+  payload += "|pn=";
   payload += String(event.p_non_crash, 4);
-  payload += "|accel_threshold=";
+  payload += "|at=";
   payload += String(event.threshold_at_g, 2);
-  payload += "|gyro_threshold=";
+  payload += "|gt=";
   payload += String(event.threshold_gt_dps, 1);
-  payload += "|accel_consec=";
+  payload += "|ac=";
   payload += String(event.accel_consec_n);
-  payload += "|gyro_consec=";
+  payload += "|gc=";
   payload += String(event.gyro_consec_n);
-  payload += "|gyro_gate=";
+  payload += "|gg=";
   payload += String(event.gyro_gate ? 1 : 0);
-  payload += "|battery_soc=";
+  return payload;
+}
+
+static String buildCrashMetaPayload(const PilotCandidateEvent& event) {
+  String payload;
+  payload.reserve(160);
+  payload  = "CANDIDATE_META|s=";
+  payload += String(event.seq_no);
+  payload += "|bs=";
   payload += String(event.battery_soc);
-  payload += "|battery_charging=";
+  payload += "|bc=";
   payload += String(event.battery_charging ? 1 : 0);
-  payload += "|device_name=";
-  payload += BLE_NAME;
-  payload += "|firmware_version=";
+  payload += "|fw=";
   payload += FIRMWARE_VERSION;
-  payload += "|build_name=";
-  payload += FIRMWARE_BUILD_NAME;
-  payload += "|model_version=";
+  payload += "|mv=";
   payload += MODEL_VERSION;
-  payload += "|schema_version=";
+  payload += "|sv=";
   payload += PILOT_SCHEMA_VERSION;
+  payload += "|ws=";
+  payload += String(WINDOW_SAMPLES);
+  payload += "|wf=";
+  payload += String(N_FEATURES);
+  payload += "|we=";
+  payload += WINDOW_ENCODING;
   return payload;
 }
 
@@ -470,14 +484,87 @@ static bool sendCrashPayloadReliable(const String& payload,
   return true;
 }
 
+static char hexDigit(uint8_t nibble) {
+  return nibble < 10 ? (char)('0' + nibble) : (char)('A' + (nibble - 10));
+}
+
+static inline size_t attPayloadMax() {
+  uint16_t mtu = gMTU;
+  if (mtu < 23) mtu = 23;
+  return (size_t)(mtu - 3);
+}
+
+static String encodeWindowHex(const PilotCandidateEvent& event) {
+  const size_t rawBytesLen = sizeof(ImuSampleRaw) * WINDOW_SAMPLES;
+  const uint8_t* rawBytes = reinterpret_cast<const uint8_t*>(event.window);
+  String hex;
+  hex.reserve(rawBytesLen * 2);
+
+  for (size_t i = 0; i < rawBytesLen; i++) {
+    uint8_t byte = rawBytes[i];
+    hex += hexDigit((byte >> 4) & 0x0F);
+    hex += hexDigit(byte & 0x0F);
+  }
+
+  return hex;
+}
+
+static bool sendPilotEventWithWindow(const PilotCandidateEvent& event) {
+  if (!sendCrashPayloadReliable(buildCrashPayload(event))) {
+    return false;
+  }
+
+  if (!sendCrashPayloadReliable(buildCrashMetaPayload(event))) {
+    return false;
+  }
+
+  if (!event.has_window) {
+    return true;
+  }
+
+  String beginPayload;
+  beginPayload.reserve(24);
+  beginPayload = "WB|";
+  beginPayload += String(event.seq_no);
+
+  if (!sendCrashPayloadReliable(beginPayload)) {
+    return false;
+  }
+
+  String hexWindow = encodeWindowHex(event);
+  size_t offset = 0;
+  int sentChunkCount = 0;
+  const size_t maxPayload = attPayloadMax();
+
+  while (offset < hexWindow.length()) {
+    size_t maxChunkDataLen = maxPayload;
+    String payload = hexWindow.substring(offset, offset + maxChunkDataLen);
+
+    if (!sendCrashPayloadReliable(payload)) {
+      return false;
+    }
+
+    offset += maxChunkDataLen;
+    sentChunkCount++;
+  }
+
+  String endPayload;
+  endPayload.reserve(24);
+  endPayload = "WE|";
+  endPayload += String(event.seq_no);
+  endPayload += "|";
+  endPayload += String(sentChunkCount);
+
+  return sendCrashPayloadReliable(endPayload);
+}
+
 static bool flushOnePendingPilotEvent() {
   if (!canSendCrashIndicationNow() || gPendingCount == 0) {
     return false;
   }
 
   PilotCandidateEvent& next = gPendingEvents[gPendingHead];
-  String payload = buildCrashPayload(next);
-  bool sent = sendCrashPayloadReliable(payload);
+  bool sent = sendPilotEventWithWindow(next);
 
   if (!sent) {
     return false;
@@ -714,7 +801,8 @@ static PilotCandidateEvent makeMlEvent(uint32_t nowMs,
                                        float triggerAccelG,
                                        float triggerGyroDps,
                                        float pCrash,
-                                       float pNonCrash) {
+                                       float pNonCrash,
+                                       const ImuSampleRaw* sourceWindow) {
   PilotCandidateEvent event{};
   event.seq_no = gNextEventSeqNo++;
   event.uptime_ms = nowMs;
@@ -734,12 +822,17 @@ static PilotCandidateEvent makeMlEvent(uint32_t nowMs,
   event.battery_soc = currentBatterySoc();
   event.battery_charging = currentBatteryCharging();
   event.pending_delivery = false;
+  event.has_window = true;
+  if (sourceWindow) {
+    memcpy(event.window, sourceWindow, sizeof(event.window));
+  } else {
+    memset(event.window, 0, sizeof(event.window));
+    event.has_window = false;
+  }
   return event;
 }
 
 static void reportPilotEvent(const PilotCandidateEvent& event) {
-  String payload = buildCrashPayload(event);
-
   Serial.printf("[PILOT] Candidate event seq=%lu source=%s max_g=%.2f uptime_ms=%lu battery=%u%% charging=%d\n",
                 (unsigned long)event.seq_no,
                 event.from_threshold ? "threshold" : "ml",
@@ -747,9 +840,9 @@ static void reportPilotEvent(const PilotCandidateEvent& event) {
                 (unsigned long)event.uptime_ms,
                 event.battery_soc,
                 event.battery_charging ? 1 : 0);
-  Serial.println(payload);
+  Serial.println(buildCrashPayload(event));
 
-  if (gPendingCount == 0 && sendCrashPayloadReliable(payload)) {
+  if (gPendingCount == 0 && sendPilotEventWithWindow(event)) {
     Serial.printf("[PILOT] Delivered event seq=%lu immediately\n",
                   (unsigned long)event.seq_no);
     return;
@@ -1005,7 +1098,7 @@ void loop() {
 
       Serial.println("\n*** CANDIDATE EVENT (ML-EVALUATED) ***");
       reportPilotEvent(
-        makeMlEvent(nowMs, gmax, mlTrigAccel, mlTrigGyro, pCrash, pNon)
+        makeMlEvent(nowMs, gmax, mlTrigAccel, mlTrigGyro, pCrash, pNon, windowBuf)
       );
     }
   }
@@ -1015,3 +1108,5 @@ void loop() {
     enterDeepSleep("no motion (2 minutes)");
   }
 }
+
+

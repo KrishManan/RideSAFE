@@ -40,6 +40,10 @@ export type CandidateMetaPayload = {
   windowEncoding: string | null;
 };
 
+const DEFAULT_WINDOW_SAMPLES = 128;
+const DEFAULT_WINDOW_FEATURES = 6;
+const DEFAULT_WINDOW_ENCODING = "i16_le_hex_ax_ay_az_gx_gy_gz";
+
 export type CandidateStreamMessage =
   | {
       kind: "event";
@@ -139,6 +143,17 @@ function parseBooleanFlag(value: string | undefined): boolean | null {
   return null;
 }
 
+function firstValue(
+  keyValues: Record<string, string>,
+  keys: string[]
+): string | undefined {
+  for (const key of keys) {
+    const value = keyValues[key];
+    if (value != null && value !== "") return value;
+  }
+  return undefined;
+}
+
 function parseStructuredPayload(rawPayload: string): StructuredPayload | null {
   if (!rawPayload.startsWith("CANDIDATE_EVENT|")) return null;
 
@@ -146,28 +161,46 @@ function parseStructuredPayload(rawPayload: string): StructuredPayload | null {
   if (!keyValues) return null;
 
   return {
-    version: parseNullableNumber(keyValues.v),
-    seq: parseNullableNumber(keyValues.seq),
-    uptimeMs: parseNullableNumber(keyValues.uptime_ms),
-    maxG: parseNullableNumber(keyValues.max_g),
-    triggerAccelG: parseNullableNumber(keyValues.trigger_accel_g),
-    triggerGyroDps: parseNullableNumber(keyValues.trigger_gyro_dps),
-    pCrash: parseNullableNumber(keyValues.p_crash),
-    pNonCrash: parseNullableNumber(keyValues.p_non_crash),
-    accelThreshold: parseNullableNumber(keyValues.accel_threshold),
-    gyroThreshold: parseNullableNumber(keyValues.gyro_threshold),
-    accelConsecutive: parseNullableNumber(keyValues.accel_consec),
-    gyroConsecutive: parseNullableNumber(keyValues.gyro_consec),
-    gyroGate: parseBooleanFlag(keyValues.gyro_gate),
-    batterySoc: parseNullableNumber(keyValues.battery_soc),
-    batteryCharging: parseBooleanFlag(keyValues.battery_charging),
-    deviceName: keyValues.device_name || null,
-    firmwareVersion: keyValues.firmware_version || null,
-    modelVersion: keyValues.model_version || null,
-    schemaVersion: keyValues.schema_version || null,
-    windowSamples: parseNullableNumber(keyValues.window_samples),
-    windowFeatures: parseNullableNumber(keyValues.window_features),
-    windowEncoding: keyValues.window_encoding || null,
+    version: parseNullableNumber(firstValue(keyValues, ["v"])),
+    seq: parseNullableNumber(firstValue(keyValues, ["seq", "s"])),
+    uptimeMs: parseNullableNumber(firstValue(keyValues, ["uptime_ms", "u"])),
+    maxG: parseNullableNumber(firstValue(keyValues, ["max_g", "g"])),
+    triggerAccelG: parseNullableNumber(
+      firstValue(keyValues, ["trigger_accel_g", "ta"])
+    ),
+    triggerGyroDps: parseNullableNumber(
+      firstValue(keyValues, ["trigger_gyro_dps", "tg"])
+    ),
+    pCrash: parseNullableNumber(firstValue(keyValues, ["p_crash", "pc"])),
+    pNonCrash: parseNullableNumber(firstValue(keyValues, ["p_non_crash", "pn"])),
+    accelThreshold: parseNullableNumber(
+      firstValue(keyValues, ["accel_threshold", "at"])
+    ),
+    gyroThreshold: parseNullableNumber(
+      firstValue(keyValues, ["gyro_threshold", "gt"])
+    ),
+    accelConsecutive: parseNullableNumber(
+      firstValue(keyValues, ["accel_consec", "ac"])
+    ),
+    gyroConsecutive: parseNullableNumber(
+      firstValue(keyValues, ["gyro_consec", "gc"])
+    ),
+    gyroGate: parseBooleanFlag(firstValue(keyValues, ["gyro_gate", "gg"])),
+    batterySoc: parseNullableNumber(firstValue(keyValues, ["battery_soc", "bs"])),
+    batteryCharging: parseBooleanFlag(
+      firstValue(keyValues, ["battery_charging", "bc"])
+    ),
+    deviceName: firstValue(keyValues, ["device_name", "dn"]) || null,
+    firmwareVersion: firstValue(keyValues, ["firmware_version", "fw"]) || null,
+    modelVersion: firstValue(keyValues, ["model_version", "mv"]) || null,
+    schemaVersion: firstValue(keyValues, ["schema_version", "sv"]) || null,
+    windowSamples: parseNullableNumber(
+      firstValue(keyValues, ["window_samples", "ws"])
+    ),
+    windowFeatures: parseNullableNumber(
+      firstValue(keyValues, ["window_features", "wf"])
+    ),
+    windowEncoding: firstValue(keyValues, ["window_encoding", "we"]) || null,
   };
 }
 
@@ -178,15 +211,21 @@ function parseCandidateMetaPayload(rawPayload: string): CandidateMetaPayload | n
   if (!keyValues) return null;
 
   return {
-    seq: parseNullableNumber(keyValues.seq),
-    batterySoc: parseNullableNumber(keyValues.battery_soc),
-    batteryCharging: parseBooleanFlag(keyValues.battery_charging),
-    firmwareVersion: keyValues.firmware_version || null,
-    modelVersion: keyValues.model_version || null,
-    schemaVersion: keyValues.schema_version || null,
-    windowSamples: parseNullableNumber(keyValues.window_samples),
-    windowFeatures: parseNullableNumber(keyValues.window_features),
-    windowEncoding: keyValues.window_encoding || null,
+    seq: parseNullableNumber(firstValue(keyValues, ["seq", "s"])),
+    batterySoc: parseNullableNumber(firstValue(keyValues, ["battery_soc", "bs"])),
+    batteryCharging: parseBooleanFlag(
+      firstValue(keyValues, ["battery_charging", "bc"])
+    ),
+    firmwareVersion: firstValue(keyValues, ["firmware_version", "fw"]) || null,
+    modelVersion: firstValue(keyValues, ["model_version", "mv"]) || null,
+    schemaVersion: firstValue(keyValues, ["schema_version", "sv"]) || null,
+    windowSamples: parseNullableNumber(
+      firstValue(keyValues, ["window_samples", "ws"])
+    ),
+    windowFeatures: parseNullableNumber(
+      firstValue(keyValues, ["window_features", "wf"])
+    ),
+    windowEncoding: firstValue(keyValues, ["window_encoding", "we"]) || null,
   };
 }
 export function parseCandidateStreamMessage(
@@ -422,9 +461,9 @@ export function createCandidateEvent(
     triggerAccelG: parsedTriggerInfo.triggerAccelG,
     triggerGyroDps: parsedTriggerInfo.triggerGyroDps,
     imuWindow: null,
-    imuWindowEncoding: structured?.windowEncoding ?? null,
-    imuWindowSamples: structured?.windowSamples ?? null,
-    imuWindowFeatures: structured?.windowFeatures ?? null,
+    imuWindowEncoding: structured?.windowEncoding ?? DEFAULT_WINDOW_ENCODING,
+    imuWindowSamples: structured?.windowSamples ?? DEFAULT_WINDOW_SAMPLES,
+    imuWindowFeatures: structured?.windowFeatures ?? DEFAULT_WINDOW_FEATURES,
     imuWindowComplete: false,
     duplicateSuspected,
     duplicateGroupKey,
