@@ -32,7 +32,11 @@ import RNImmediatePhoneCall from "react-native-immediate-phone-call";
 import { SendDirectSms } from "react-native-send-direct-sms";
 import notifee, { EventType } from "@notifee/react-native";
 
-import { createCandidateEvent } from "../lib/pilotEventAdapter";
+import {
+  createCandidateEvent,
+  decodeWindowHexToSamples,
+  parseCandidateStreamMessage,
+} from "../lib/pilotEventAdapter";
 import { exportShiftAsJson } from "../lib/pilotExport";
 import { createLocalId } from "../lib/pilotIds";
 import {
@@ -158,6 +162,20 @@ type SavedLocation = {
   lon: number;
   accuracy?: number;
   timestamp: number; // ms
+};
+
+type PendingWindowAssembly = {
+  shiftId: string;
+  deviceId: string | null;
+  firmwareEventSeq: number;
+  eventId: string | null;
+  encoding: string | null;
+  expectedSamples: number | null;
+  expectedFeatures: number | null;
+  expectedChunks: number | null;
+  receivedChunks: Map<number, string>;
+  endReceived: boolean;
+  finalizing: boolean;
 };
 
 function recountShift(shift: ShiftSession): ShiftSession {
@@ -367,6 +385,10 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   const appStateRef = useRef(AppState.currentState);
   const pilotModeEnabledRef = useRef(false);
   const activeShiftRef = useRef<ShiftSession | null>(null);
+  const pendingWindowAssembliesRef = useRef<Record<string, PendingWindowAssembly>>(
+    {}
+  );
+  const currentWindowAssemblyKeyRef = useRef<string | null>(null);
 
   const appendLog = useCallback((line: string) => {
     setLogLines((prev) => [line, ...prev].slice(0, 300));
@@ -686,6 +708,82 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     [appendLog, getShiftById, persistShiftAndSync]
   );
 
+  const buildWindowAssemblyKey = useCallback(
+    (shiftId: string, deviceId: string | null, firmwareEventSeq: number) =>
+      `${shiftId}|${deviceId ?? "unknown_device"}|${firmwareEventSeq}`,
+    []
+  );
+
+  const finalizeWindowAssembly = useCallback(
+    async (assemblyKey: string) => {
+      const assembly = pendingWindowAssembliesRef.current[assemblyKey];
+      if (!assembly || assembly.finalizing || !assembly.eventId || !assembly.endReceived) {
+        return null;
+      }
+
+      if (
+        assembly.expectedChunks != null &&
+        assembly.receivedChunks.size < assembly.expectedChunks
+      ) {
+        return null;
+      }
+
+      const orderedChunks = [...assembly.receivedChunks.entries()].sort(
+        ([left], [right]) => left - right
+      );
+      const joinedHex = orderedChunks.map(([, chunk]) => chunk).join("");
+      if (!joinedHex) {
+        return null;
+      }
+
+      assembly.finalizing = true;
+      const imuWindow = decodeWindowHexToSamples({
+        hex: joinedHex,
+        expectedSamples: assembly.expectedSamples,
+        expectedFeatures: assembly.expectedFeatures,
+      });
+
+      if (!imuWindow) {
+        appendLog(`Failed to decode pilot IMU window for seq ${assembly.firmwareEventSeq}.`);
+        delete pendingWindowAssembliesRef.current[assemblyKey];
+        return null;
+      }
+
+      const shift = await getShiftById(assembly.shiftId);
+      if (!shift) {
+        delete pendingWindowAssembliesRef.current[assemblyKey];
+        return null;
+      }
+
+      const updatedShift = await persistShiftAndSync({
+        ...shift,
+        events: shift.events.map((event) =>
+          event.eventId === assembly.eventId
+            ? {
+                ...event,
+                imuWindow,
+                imuWindowEncoding: assembly.encoding ?? event.imuWindowEncoding,
+                imuWindowSamples: assembly.expectedSamples ?? imuWindow.length,
+                imuWindowFeatures:
+                  assembly.expectedFeatures ?? imuWindow[0]?.length ?? null,
+                imuWindowComplete: true,
+              }
+            : event
+        ),
+      });
+
+      appendLog(
+        `Pilot IMU window saved for event ${assembly.eventId} (${imuWindow.length} samples).`
+      );
+      delete pendingWindowAssembliesRef.current[assemblyKey];
+      if (currentWindowAssemblyKeyRef.current === assemblyKey) {
+        currentWindowAssemblyKeyRef.current = null;
+      }
+      return updatedShift;
+    },
+    [appendLog, getShiftById, persistShiftAndSync]
+  );
+
   const recordPilotEvent = useCallback(
     async (rawPayload: string) => {
       const shift = activeShiftRef.current;
@@ -711,6 +809,47 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         shift.events
       );
 
+      const existingEvent = shift.events.find(
+        (event) => event.duplicateGroupKey === nextEvent.duplicateGroupKey
+      );
+
+      if (nextEvent.firmwareEventSeq != null) {
+        const assemblyKey = buildWindowAssemblyKey(
+          shift.shiftId,
+          connectedDeviceRef.current?.id ?? null,
+          nextEvent.firmwareEventSeq
+        );
+        const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
+        pendingWindowAssembliesRef.current[assemblyKey] = {
+          shiftId: shift.shiftId,
+          deviceId: connectedDeviceRef.current?.id ?? null,
+          firmwareEventSeq: nextEvent.firmwareEventSeq,
+          eventId: existingEvent?.eventId ?? nextEvent.eventId,
+          encoding: nextEvent.imuWindowEncoding ?? previousAssembly?.encoding ?? null,
+          expectedSamples:
+            nextEvent.imuWindowSamples ?? previousAssembly?.expectedSamples ?? null,
+          expectedFeatures:
+            nextEvent.imuWindowFeatures ?? previousAssembly?.expectedFeatures ?? null,
+          expectedChunks: previousAssembly?.expectedChunks ?? null,
+          receivedChunks: previousAssembly?.receivedChunks ?? new Map<number, string>(),
+          endReceived: previousAssembly?.endReceived ?? false,
+          finalizing: false,
+        };
+      }
+
+      if (existingEvent) {
+        appendLog(`Pilot candidate event already exists: ${existingEvent.eventId}`);
+        if (nextEvent.firmwareEventSeq != null) {
+          const assemblyKey = buildWindowAssemblyKey(
+            shift.shiftId,
+            connectedDeviceRef.current?.id ?? null,
+            nextEvent.firmwareEventSeq
+          );
+          await finalizeWindowAssembly(assemblyKey);
+        }
+        return shift;
+      }
+
       const updatedShift = await persistShiftAndSync({
         ...shift,
         events: [...shift.events, nextEvent],
@@ -721,15 +860,258 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           nextEvent.duplicateSuspected ? " (duplicate suspected)" : ""
         }`
       );
+
+      if (nextEvent.firmwareEventSeq != null) {
+        const assemblyKey = buildWindowAssemblyKey(
+          shift.shiftId,
+          connectedDeviceRef.current?.id ?? null,
+          nextEvent.firmwareEventSeq
+        );
+        await finalizeWindowAssembly(assemblyKey);
+      }
+
       return updatedShift;
     },
     [
       appendLog,
       batteryPercent,
+      buildWindowAssemblyKey,
+      finalizeWindowAssembly,
       isBatteryCharging,
       latestStateValue,
       persistShiftAndSync,
     ]
+  );
+
+  const patchPilotEventMetadata = useCallback(
+    async (rawPayload: string) => {
+      const shift = activeShiftRef.current;
+      if (!shift) {
+        return null;
+      }
+
+      const message = parseCandidateStreamMessage(rawPayload);
+      if (message.kind !== "event_meta" || message.payload.seq == null) {
+        return null;
+      }
+
+      const deviceId = connectedDeviceRef.current?.id ?? null;
+      const targetEvent = shift.events.find(
+        (event) => event.firmwareEventSeq === message.payload.seq && event.deviceId === deviceId
+      ) ?? shift.events.find((event) => event.firmwareEventSeq === message.payload.seq);
+
+      if (!targetEvent) {
+        appendLog(`Pilot candidate metadata received before event save: seq=${message.payload.seq}`);
+        return null;
+      }
+
+      const updatedShift = await persistShiftAndSync({
+        ...shift,
+        events: shift.events.map((event) =>
+          event.eventId === targetEvent.eventId
+            ? {
+                ...event,
+                batteryPercentSnapshot:
+                  message.payload.batterySoc ?? event.batteryPercentSnapshot,
+                batteryChargingSnapshot:
+                  message.payload.batteryCharging ?? event.batteryChargingSnapshot,
+                firmwareVersion:
+                  message.payload.firmwareVersion ?? event.firmwareVersion,
+                firmwareModelVersion:
+                  message.payload.modelVersion ?? event.firmwareModelVersion,
+                firmwareSchemaVersion:
+                  message.payload.schemaVersion ?? event.firmwareSchemaVersion,
+                imuWindowEncoding:
+                  message.payload.windowEncoding ?? event.imuWindowEncoding,
+                imuWindowSamples:
+                  message.payload.windowSamples ?? event.imuWindowSamples,
+                imuWindowFeatures:
+                  message.payload.windowFeatures ?? event.imuWindowFeatures,
+              }
+            : event
+        ),
+      });
+
+      const assemblyKey = buildWindowAssemblyKey(
+        shift.shiftId,
+        deviceId,
+        message.payload.seq
+      );
+      const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
+      pendingWindowAssembliesRef.current[assemblyKey] = {
+        shiftId: previousAssembly?.shiftId ?? shift.shiftId,
+        deviceId,
+        firmwareEventSeq: message.payload.seq,
+        eventId: targetEvent.eventId,
+        encoding: message.payload.windowEncoding ?? previousAssembly?.encoding ?? null,
+        expectedSamples:
+          message.payload.windowSamples ?? previousAssembly?.expectedSamples ?? null,
+        expectedFeatures:
+          message.payload.windowFeatures ?? previousAssembly?.expectedFeatures ?? null,
+        expectedChunks: previousAssembly?.expectedChunks ?? null,
+        receivedChunks: previousAssembly?.receivedChunks ?? new Map<number, string>(),
+        endReceived: previousAssembly?.endReceived ?? false,
+        finalizing: previousAssembly?.finalizing ?? false,
+      };
+
+      await finalizeWindowAssembly(assemblyKey);
+      return updatedShift;
+    },
+    [appendLog, buildWindowAssemblyKey, finalizeWindowAssembly, persistShiftAndSync]
+  );
+  const beginPilotWindow = useCallback(
+    async (rawPayload: string) => {
+      const shift = activeShiftRef.current;
+      if (!shift) {
+        return null;
+      }
+
+      const message = parseCandidateStreamMessage(rawPayload);
+      if (message.kind !== "window_begin" || message.seq == null) {
+        return null;
+      }
+
+      const assemblyKey = buildWindowAssemblyKey(
+        shift.shiftId,
+        connectedDeviceRef.current?.id ?? null,
+        message.seq
+      );
+      const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
+
+      pendingWindowAssembliesRef.current[assemblyKey] = {
+        shiftId: previousAssembly?.shiftId ?? shift.shiftId,
+        deviceId: connectedDeviceRef.current?.id ?? null,
+        firmwareEventSeq: message.seq,
+        eventId: previousAssembly?.eventId ?? null,
+        encoding: message.encoding ?? previousAssembly?.encoding ?? null,
+        expectedSamples: message.samples ?? previousAssembly?.expectedSamples ?? null,
+        expectedFeatures: message.features ?? previousAssembly?.expectedFeatures ?? null,
+        expectedChunks: null,
+        receivedChunks: new Map<number, string>(),
+        endReceived: false,
+        finalizing: false,
+      };
+      currentWindowAssemblyKeyRef.current = assemblyKey;
+
+      return null;
+    },
+    [buildWindowAssemblyKey]
+  );
+
+  const recordPilotWindowChunk = useCallback(
+    async (rawPayload: string) => {
+      const shift = activeShiftRef.current;
+      if (!shift) {
+        return null;
+      }
+
+      const message = parseCandidateStreamMessage(rawPayload);
+      const isNewChunk = message.kind === "window_chunk";
+      const isLegacyChunk = message.kind === "legacy_window_chunk";
+      const isRawHexChunk =
+        message.kind === "unknown" &&
+        currentWindowAssemblyKeyRef.current != null &&
+        /^[0-9A-F]+$/i.test(rawPayload) &&
+        rawPayload.length % 2 === 0;
+
+      if (
+        (!isNewChunk && !isLegacyChunk && !isRawHexChunk) ||
+        (!isRawHexChunk && message.seq == null) ||
+        (isNewChunk
+          ? message.index == null
+          : isLegacyChunk
+          ? message.chunk == null
+          : true)
+      ) {
+        return null;
+      }
+
+      const assemblyKey = isRawHexChunk
+        ? currentWindowAssemblyKeyRef.current!
+        : buildWindowAssemblyKey(
+            shift.shiftId,
+            connectedDeviceRef.current?.id ?? null,
+            message.seq
+          );
+      const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
+      const receivedChunks = previousAssembly?.receivedChunks ?? new Map<number, string>();
+      const chunkIndex = isRawHexChunk
+        ? receivedChunks.size + 1
+        : isNewChunk
+        ? message.index!
+        : message.chunk!;
+      const chunkData = isRawHexChunk ? rawPayload : message.data;
+      receivedChunks.set(chunkIndex, chunkData);
+
+      pendingWindowAssembliesRef.current[assemblyKey] = {
+        shiftId: previousAssembly?.shiftId ?? shift.shiftId,
+        deviceId: connectedDeviceRef.current?.id ?? null,
+        firmwareEventSeq: previousAssembly?.firmwareEventSeq ?? message.seq!,
+        eventId: previousAssembly?.eventId ?? null,
+        encoding: isLegacyChunk
+          ? message.encoding ?? previousAssembly?.encoding ?? null
+          : previousAssembly?.encoding ?? null,
+        expectedSamples: previousAssembly?.expectedSamples ?? null,
+        expectedFeatures: previousAssembly?.expectedFeatures ?? null,
+        expectedChunks: isLegacyChunk
+          ? message.totalChunks ?? previousAssembly?.expectedChunks ?? null
+          : previousAssembly?.expectedChunks ?? null,
+        receivedChunks,
+        endReceived: previousAssembly?.endReceived ?? false,
+        finalizing: previousAssembly?.finalizing ?? false,
+      };
+
+      return finalizeWindowAssembly(assemblyKey);
+    },
+    [buildWindowAssemblyKey, finalizeWindowAssembly]
+  );
+
+  const completePilotWindow = useCallback(
+    async (rawPayload: string) => {
+      const shift = activeShiftRef.current;
+      if (!shift) {
+        return null;
+      }
+
+      const message = parseCandidateStreamMessage(rawPayload);
+      const isNewEnd = message.kind === "window_end";
+      const isLegacyEnd = message.kind === "legacy_window_end";
+
+      if ((!isNewEnd && !isLegacyEnd) || message.seq == null) {
+        return null;
+      }
+
+      const assemblyKey = buildWindowAssemblyKey(
+        shift.shiftId,
+        connectedDeviceRef.current?.id ?? null,
+        message.seq
+      );
+      const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
+      pendingWindowAssembliesRef.current[assemblyKey] = {
+        shiftId: previousAssembly?.shiftId ?? shift.shiftId,
+        deviceId: connectedDeviceRef.current?.id ?? null,
+        firmwareEventSeq: message.seq,
+        eventId: previousAssembly?.eventId ?? null,
+        encoding: isLegacyEnd
+          ? message.encoding ?? previousAssembly?.encoding ?? null
+          : previousAssembly?.encoding ?? null,
+        expectedSamples: isLegacyEnd
+          ? message.samples ?? previousAssembly?.expectedSamples ?? null
+          : previousAssembly?.expectedSamples ?? null,
+        expectedFeatures: isLegacyEnd
+          ? message.features ?? previousAssembly?.expectedFeatures ?? null
+          : previousAssembly?.expectedFeatures ?? null,
+        expectedChunks: isNewEnd
+          ? message.chunks ?? previousAssembly?.expectedChunks ?? null
+          : previousAssembly?.expectedChunks ?? null,
+        receivedChunks: previousAssembly?.receivedChunks ?? new Map<number, string>(),
+        endReceived: true,
+        finalizing: previousAssembly?.finalizing ?? false,
+      };
+
+      return finalizeWindowAssembly(assemblyKey);
+    },
+    [buildWindowAssemblyKey, finalizeWindowAssembly]
   );
 
   const requestLocationPermission = useCallback(async () => {
@@ -1104,21 +1486,64 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   const handleIncomingCrashPayload = useCallback(
     async (decodedPayload: string) => {
       if (pilotModeEnabledRef.current) {
-        appendLog(`Pilot candidate event received: "${decodedPayload}"`);
-        if (activeShiftRef.current) {
-          await recordPilotEvent(decodedPayload);
-        } else {
+        const message = parseCandidateStreamMessage(decodedPayload);
+
+        if (!activeShiftRef.current) {
           appendLog(
             "Pilot mode is enabled but no shift is active; candidate event captured in logs only."
           );
+          return;
         }
-        return;
+
+        switch (message.kind) {
+          case "event":
+            appendLog(`Pilot candidate event received: seq=${message.payload.seq ?? "unknown"}`);
+            await recordPilotEvent(decodedPayload);
+            return;
+          case "event_meta":
+            await patchPilotEventMetadata(decodedPayload);
+            return;
+          case "window_begin":
+            await beginPilotWindow(decodedPayload);
+            return;
+          case "window_chunk":
+          case "legacy_window_chunk":
+            await recordPilotWindowChunk(decodedPayload);
+            return;
+          case "window_end":
+          case "legacy_window_end":
+            await completePilotWindow(decodedPayload);
+            return;
+          case "legacy_event":
+            appendLog(`Pilot legacy event received: "${decodedPayload}"`);
+            await recordPilotEvent(decodedPayload);
+            return;
+          case "unknown":
+            if (
+              currentWindowAssemblyKeyRef.current != null &&
+              /^[0-9A-F]+$/i.test(decodedPayload) &&
+              decodedPayload.length % 2 === 0
+            ) {
+              await recordPilotWindowChunk(decodedPayload);
+              return;
+            }
+            appendLog(`Ignoring unknown pilot CRASH payload: "${decodedPayload}"`);
+            return;
+        }
       }
 
       appendLog(`💥 crash detected: "${decodedPayload}"`);
       beginCrashFlow();
     },
-    [appendLog, beginCrashFlow, recordPilotEvent]
+    [
+      appendLog,
+      beginPilotWindow,
+      beginCrashFlow,
+      completePilotWindow,
+      patchPilotEventMetadata,
+      recordPilotEvent,
+      recordPilotWindowChunk,
+    ]
   );
 
   // Init / cleanup BleManager + AppState resume logic
@@ -1651,3 +2076,6 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     </CrashContext.Provider>
   );
 };
+
+
+

@@ -50,6 +50,11 @@ export type CandidateEvent = {
   firmwareSchemaVersion: string | null;
   triggerAccelG: number | null;
   triggerGyroDps: number | null;
+  imuWindow: number[][] | null;
+  imuWindowEncoding: string | null;
+  imuWindowSamples: number | null;
+  imuWindowFeatures: number | null;
+  imuWindowComplete: boolean;
   duplicateSuspected: boolean;
   duplicateGroupKey: string | null;
   label: EventLabel | null;

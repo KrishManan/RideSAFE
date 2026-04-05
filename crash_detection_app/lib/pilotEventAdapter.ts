@@ -1,3 +1,5 @@
+import { Buffer } from "buffer";
+
 import { CandidateEvent, EventCaptureContext, ParsedTriggerInfo } from "../types/pilot";
 import { buildDuplicateGroupKey, createLocalId } from "./pilotIds";
 
@@ -21,7 +23,80 @@ type StructuredPayload = {
   firmwareVersion: string | null;
   modelVersion: string | null;
   schemaVersion: string | null;
+  windowSamples: number | null;
+  windowFeatures: number | null;
+  windowEncoding: string | null;
 };
+
+export type CandidateMetaPayload = {
+  seq: number | null;
+  batterySoc: number | null;
+  batteryCharging: boolean | null;
+  firmwareVersion: string | null;
+  modelVersion: string | null;
+  schemaVersion: string | null;
+  windowSamples: number | null;
+  windowFeatures: number | null;
+  windowEncoding: string | null;
+};
+
+export type CandidateStreamMessage =
+  | {
+      kind: "event";
+      payload: StructuredPayload;
+      rawPayload: string;
+    }
+  | {
+      kind: "event_meta";
+      payload: CandidateMetaPayload;
+      rawPayload: string;
+    }
+  | {
+      kind: "window_begin";
+      seq: number | null;
+      samples: number | null;
+      features: number | null;
+      encoding: string | null;
+      rawPayload: string;
+    }
+  | {
+      kind: "window_chunk";
+      seq: number | null;
+      index: number | null;
+      data: string;
+      rawPayload: string;
+    }
+  | {
+      kind: "window_end";
+      seq: number | null;
+      chunks: number | null;
+      rawPayload: string;
+    }
+  | {
+      kind: "legacy_window_chunk";
+      seq: number | null;
+      chunk: number | null;
+      totalChunks: number | null;
+      encoding: string | null;
+      data: string;
+      rawPayload: string;
+    }
+  | {
+      kind: "legacy_window_end";
+      seq: number | null;
+      samples: number | null;
+      features: number | null;
+      encoding: string | null;
+      rawPayload: string;
+    }
+  | {
+      kind: "legacy_event";
+      rawPayload: string;
+    }
+  | {
+      kind: "unknown";
+      rawPayload: string;
+    };
 
 function parseNumber(pattern: RegExp, rawPayload: string): number | null {
   const match = rawPayload.match(pattern);
@@ -32,7 +107,8 @@ function parseNumber(pattern: RegExp, rawPayload: string): number | null {
 }
 
 function parseStructuredKeyValues(rawPayload: string): Record<string, string> | null {
-  if (!rawPayload.startsWith("CANDIDATE_EVENT|")) return null;
+  const prefixIndex = rawPayload.indexOf("|");
+  if (prefixIndex === -1) return null;
 
   const parts = rawPayload.split("|").slice(1);
   const entries = parts
@@ -64,6 +140,8 @@ function parseBooleanFlag(value: string | undefined): boolean | null {
 }
 
 function parseStructuredPayload(rawPayload: string): StructuredPayload | null {
+  if (!rawPayload.startsWith("CANDIDATE_EVENT|")) return null;
+
   const keyValues = parseStructuredKeyValues(rawPayload);
   if (!keyValues) return null;
 
@@ -87,7 +165,180 @@ function parseStructuredPayload(rawPayload: string): StructuredPayload | null {
     firmwareVersion: keyValues.firmware_version || null,
     modelVersion: keyValues.model_version || null,
     schemaVersion: keyValues.schema_version || null,
+    windowSamples: parseNullableNumber(keyValues.window_samples),
+    windowFeatures: parseNullableNumber(keyValues.window_features),
+    windowEncoding: keyValues.window_encoding || null,
   };
+}
+
+function parseCandidateMetaPayload(rawPayload: string): CandidateMetaPayload | null {
+  if (!rawPayload.startsWith("CANDIDATE_META|")) return null;
+
+  const keyValues = parseStructuredKeyValues(rawPayload);
+  if (!keyValues) return null;
+
+  return {
+    seq: parseNullableNumber(keyValues.seq),
+    batterySoc: parseNullableNumber(keyValues.battery_soc),
+    batteryCharging: parseBooleanFlag(keyValues.battery_charging),
+    firmwareVersion: keyValues.firmware_version || null,
+    modelVersion: keyValues.model_version || null,
+    schemaVersion: keyValues.schema_version || null,
+    windowSamples: parseNullableNumber(keyValues.window_samples),
+    windowFeatures: parseNullableNumber(keyValues.window_features),
+    windowEncoding: keyValues.window_encoding || null,
+  };
+}
+export function parseCandidateStreamMessage(
+  rawPayload: string
+): CandidateStreamMessage {
+  if (rawPayload.startsWith("CANDIDATE_EVENT|")) {
+    const payload = parseStructuredPayload(rawPayload);
+    if (payload) {
+      return { kind: "event", payload, rawPayload };
+    }
+    return { kind: "unknown", rawPayload };
+  }
+
+  if (rawPayload.startsWith("CANDIDATE_META|")) {
+    const payload = parseCandidateMetaPayload(rawPayload);
+    if (payload) {
+      return { kind: "event_meta", payload, rawPayload };
+    }
+    return { kind: "unknown", rawPayload };
+  }
+
+  if (rawPayload.startsWith("WB|")) {
+    const parts = rawPayload.split("|");
+    return {
+      kind: "window_begin",
+      seq: parseNullableNumber(parts[1]),
+      samples: null,
+      features: null,
+      encoding: null,
+      rawPayload,
+    };
+  }
+
+  if (rawPayload.startsWith("WE|")) {
+    const parts = rawPayload.split("|");
+    return {
+      kind: "window_end",
+      seq: parseNullableNumber(parts[1]),
+      chunks: parseNullableNumber(parts[2]),
+      rawPayload,
+    };
+  }
+
+  if (rawPayload.startsWith("WINDOW_BEGIN|")) {
+    const keyValues = parseStructuredKeyValues(rawPayload);
+    if (!keyValues) return { kind: "unknown", rawPayload };
+
+    return {
+      kind: "window_begin",
+      seq: parseNullableNumber(keyValues.seq),
+      samples: parseNullableNumber(keyValues.samples),
+      features: parseNullableNumber(keyValues.features),
+      encoding: keyValues.encoding || null,
+      rawPayload,
+    };
+  }
+
+  if (rawPayload.startsWith("WINDOW_CHUNK|")) {
+    const keyValues = parseStructuredKeyValues(rawPayload);
+    if (!keyValues) return { kind: "unknown", rawPayload };
+
+    return {
+      kind: "window_chunk",
+      seq: parseNullableNumber(keyValues.seq),
+      index: parseNullableNumber(keyValues.index),
+      data: keyValues.data || "",
+      rawPayload,
+    };
+  }
+
+  if (rawPayload.startsWith("WINDOW_END|")) {
+    const keyValues = parseStructuredKeyValues(rawPayload);
+    if (!keyValues) return { kind: "unknown", rawPayload };
+
+    return {
+      kind: "window_end",
+      seq: parseNullableNumber(keyValues.seq),
+      chunks: parseNullableNumber(keyValues.chunks),
+      rawPayload,
+    };
+  }
+
+  if (rawPayload.startsWith("CANDIDATE_WINDOW|")) {
+    const keyValues = parseStructuredKeyValues(rawPayload);
+    if (!keyValues) return { kind: "unknown", rawPayload };
+
+    return {
+      kind: "legacy_window_chunk",
+      seq: parseNullableNumber(keyValues.seq),
+      chunk: parseNullableNumber(keyValues.chunk),
+      totalChunks: parseNullableNumber(keyValues.total_chunks),
+      encoding: keyValues.encoding || null,
+      data: keyValues.data || "",
+      rawPayload,
+    };
+  }
+
+  if (rawPayload.startsWith("CANDIDATE_WINDOW_END|")) {
+    const keyValues = parseStructuredKeyValues(rawPayload);
+    if (!keyValues) return { kind: "unknown", rawPayload };
+
+    return {
+      kind: "legacy_window_end",
+      seq: parseNullableNumber(keyValues.seq),
+      samples: parseNullableNumber(keyValues.samples),
+      features: parseNullableNumber(keyValues.features),
+      encoding: keyValues.encoding || null,
+      rawPayload,
+    };
+  }
+
+  if (rawPayload.startsWith("CRASH DETECTED")) {
+    return { kind: "legacy_event", rawPayload };
+  }
+
+  return { kind: "unknown", rawPayload };
+}
+
+export function decodeWindowHexToSamples(params: {
+  hex: string;
+  expectedSamples: number | null;
+  expectedFeatures: number | null;
+}): number[][] | null {
+  if (!params.hex || params.hex.length % 2 !== 0) return null;
+
+  try {
+    const buffer = Buffer.from(params.hex, "hex");
+    if (buffer.length % 2 !== 0) return null;
+
+    const values: number[] = [];
+    for (let offset = 0; offset < buffer.length; offset += 2) {
+      values.push(buffer.readInt16LE(offset));
+    }
+
+    const featureCount = params.expectedFeatures ?? 6;
+    if (featureCount <= 0 || values.length % featureCount !== 0) {
+      return null;
+    }
+
+    const samples: number[][] = [];
+    for (let index = 0; index < values.length; index += featureCount) {
+      samples.push(values.slice(index, index + featureCount));
+    }
+
+    if (params.expectedSamples != null && samples.length != params.expectedSamples) {
+      return null;
+    }
+
+    return samples;
+  } catch {
+    return null;
+  }
 }
 
 export function parseTriggerInfo(rawPayload: string): ParsedTriggerInfo {
@@ -170,9 +421,18 @@ export function createCandidateEvent(
     firmwareSchemaVersion: structured?.schemaVersion ?? null,
     triggerAccelG: parsedTriggerInfo.triggerAccelG,
     triggerGyroDps: parsedTriggerInfo.triggerGyroDps,
+    imuWindow: null,
+    imuWindowEncoding: structured?.windowEncoding ?? null,
+    imuWindowSamples: structured?.windowSamples ?? null,
+    imuWindowFeatures: structured?.windowFeatures ?? null,
+    imuWindowComplete: false,
     duplicateSuspected,
     duplicateGroupKey,
     label: null,
     labelUpdatedAt: null,
   };
 }
+
+
+
+

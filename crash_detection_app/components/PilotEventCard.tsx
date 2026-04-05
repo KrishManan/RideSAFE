@@ -106,6 +106,12 @@ export function PilotEventCard({ event, onChangeLabel }: Props) {
           Firmware: {event.firmwareVersion ?? "Unavailable"}
         </Text>
         <Text className="text-xs text-light-300">
+          IMU window:{" "}
+          {event.imuWindowComplete && event.imuWindowSamples && event.imuWindowFeatures
+            ? `${event.imuWindowSamples} x ${event.imuWindowFeatures} saved`
+            : "Pending / unavailable"}
+        </Text>
+        <Text className="text-xs text-light-300">
           Battery snapshot:{" "}
           {event.batteryPercentSnapshot != null
             ? `${event.batteryPercentSnapshot}%${
