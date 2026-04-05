@@ -376,6 +376,7 @@ static bool canSendCrashIndicationNow() {
 }
 
 static const char* WINDOW_ENCODING = "i16_le_hex_ax_ay_az_gx_gy_gz";
+constexpr size_t WINDOW_RAW_BYTES = sizeof(ImuSampleRaw) * WINDOW_SAMPLES;
 
 static String buildCrashPayload(const PilotCandidateEvent& event) {
   String payload;
@@ -509,12 +510,126 @@ static String encodeWindowHex(const PilotCandidateEvent& event) {
   return hex;
 }
 
-static bool sendPilotEventWithWindow(const PilotCandidateEvent& event) {
-  if (!sendCrashPayloadReliable(buildCrashPayload(event))) {
+static size_t getWindowChunkHexBudget() {
+  size_t payloadMax = attPayloadMax();
+  size_t budget = payloadMax > 64 ? payloadMax - 64 : 16;
+  if (budget > 96) budget = 96;
+  if (budget < 16) budget = 16;
+  if (budget % 2 != 0) budget -= 1;
+  return budget;
+}
+
+static size_t computeWindowTotalChunks(size_t hexLen) {
+  size_t chunkHexBudget = getWindowChunkHexBudget();
+  if (chunkHexBudget == 0) return 0;
+  return (hexLen + chunkHexBudget - 1) / chunkHexBudget;
+}
+
+static String buildWindowBeginPayload(const PilotCandidateEvent& event,
+                                      size_t totalChunks) {
+  String payload;
+  payload.reserve(160);
+  payload  = "WINDOW_BEGIN|seq=";
+  payload += String(event.seq_no);
+  payload += "|samples=";
+  payload += String(WINDOW_SAMPLES);
+  payload += "|features=";
+  payload += String(N_FEATURES);
+  payload += "|encoding=";
+  payload += WINDOW_ENCODING;
+  payload += "|bytes=";
+  payload += String((unsigned long)WINDOW_RAW_BYTES);
+  payload += "|chunks=";
+  payload += String((unsigned long)totalChunks);
+  return payload;
+}
+
+static String buildWindowChunkPayload(const PilotCandidateEvent& event,
+                                      size_t chunkIndex,
+                                      size_t totalChunks,
+                                      const char* data,
+                                      size_t dataLen) {
+  String payload;
+  payload.reserve(dataLen + 72);
+  payload  = "WINDOW_CHUNK|seq=";
+  payload += String(event.seq_no);
+  payload += "|index=";
+  payload += String((unsigned long)chunkIndex);
+  payload += "|total=";
+  payload += String((unsigned long)totalChunks);
+  payload += "|data=";
+  for (size_t i = 0; i < dataLen; i++) {
+    payload += data[i];
+  }
+  return payload;
+}
+
+static String buildWindowEndPayload(const PilotCandidateEvent& event,
+                                    size_t totalChunks) {
+  String payload;
+  payload.reserve(64);
+  payload  = "WINDOW_END|seq=";
+  payload += String(event.seq_no);
+  payload += "|chunks=";
+  payload += String((unsigned long)totalChunks);
+  return payload;
+}
+
+static bool sendWindowChunksReliable(const PilotCandidateEvent& event,
+                                     const String& hexPayload,
+                                     size_t totalChunks) {
+  size_t chunkHexBudget = getWindowChunkHexBudget();
+  if (chunkHexBudget == 0 || totalChunks == 0) {
     return false;
   }
 
-  if (!sendCrashPayloadReliable(buildCrashMetaPayload(event))) {
+  for (size_t chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+    size_t start = chunkIndex * chunkHexBudget;
+    size_t len = hexPayload.length() - start;
+    if (len > chunkHexBudget) len = chunkHexBudget;
+
+    String payload = buildWindowChunkPayload(
+      event,
+      chunkIndex,
+      totalChunks,
+      hexPayload.c_str() + start,
+      len
+    );
+
+    if (!sendCrashPayloadReliable(payload)) {
+      Serial.printf("[PILOT] Failed to send WINDOW_CHUNK seq=%lu index=%u/%u\n",
+                    (unsigned long)event.seq_no,
+                    (unsigned)chunkIndex,
+                    (unsigned)totalChunks);
+      return false;
+    }
+    delay(2);
+  }
+
+  return true;
+}
+
+static bool sendPilotEventWithWindow(const PilotCandidateEvent& event) {
+  const String eventPayload = buildCrashPayload(event);
+  const String metaPayload = buildCrashMetaPayload(event);
+
+  Serial.printf(
+      "[PILOT] Sending event seq=%lu mtu=%u event_len=%u meta_len=%u has_window=%d\n",
+      (unsigned long)event.seq_no,
+      (unsigned)gMTU,
+      (unsigned)eventPayload.length(),
+      (unsigned)metaPayload.length(),
+      event.has_window ? 1 : 0);
+
+  if (!sendCrashPayloadReliable(eventPayload)) {
+    Serial.printf("[PILOT] Failed to send CANDIDATE_EVENT for seq=%lu\n",
+                  (unsigned long)event.seq_no);
+    return false;
+  }
+
+  if (!sendCrashPayloadReliable(metaPayload)) {
+    Serial.printf("[PILOT] Failed to send CANDIDATE_META for seq=%lu\n",
+                  (unsigned long)event.seq_no);
     return false;
   }
 
@@ -522,40 +637,46 @@ static bool sendPilotEventWithWindow(const PilotCandidateEvent& event) {
     return true;
   }
 
-  String beginPayload;
-  beginPayload.reserve(24);
-  beginPayload = "WB|";
-  beginPayload += String(event.seq_no);
+  const String windowHex = encodeWindowHex(event);
+  const size_t totalChunks = computeWindowTotalChunks(windowHex.length());
+  const size_t chunkHexBudget = getWindowChunkHexBudget();
+  const String beginPayload = buildWindowBeginPayload(event, totalChunks);
 
   if (!sendCrashPayloadReliable(beginPayload)) {
+    Serial.printf("[PILOT] Failed to send WINDOW_BEGIN for seq=%lu\n",
+                  (unsigned long)event.seq_no);
     return false;
   }
 
-  String hexWindow = encodeWindowHex(event);
-  size_t offset = 0;
-  int sentChunkCount = 0;
-  const size_t maxPayload = attPayloadMax();
+  Serial.printf(
+                "[PILOT] Window stream seq=%lu raw_bytes=%u hex_len=%u begin_len=%u chunk_hex=%u total_chunks=%u\n",
+                (unsigned long)event.seq_no,
+                (unsigned)WINDOW_RAW_BYTES,
+                (unsigned)windowHex.length(),
+                (unsigned)beginPayload.length(),
+                (unsigned)chunkHexBudget,
+                (unsigned)totalChunks);
 
-  while (offset < hexWindow.length()) {
-    size_t maxChunkDataLen = maxPayload;
-    String payload = hexWindow.substring(offset, offset + maxChunkDataLen);
-
-    if (!sendCrashPayloadReliable(payload)) {
-      return false;
-    }
-
-    offset += maxChunkDataLen;
-    sentChunkCount++;
+  if (!sendWindowChunksReliable(event, windowHex, totalChunks)) {
+    Serial.printf("[PILOT] Window chunk stream failed seq=%lu total_chunks=%u\n",
+                  (unsigned long)event.seq_no,
+                  (unsigned)totalChunks);
+    return false;
   }
 
-  String endPayload;
-  endPayload.reserve(24);
-  endPayload = "WE|";
-  endPayload += String(event.seq_no);
-  endPayload += "|";
-  endPayload += String(sentChunkCount);
+  const String endPayload = buildWindowEndPayload(event, totalChunks);
 
-  return sendCrashPayloadReliable(endPayload);
+  if (!sendCrashPayloadReliable(endPayload)) {
+    Serial.printf("[PILOT] Failed to send WINDOW_END for seq=%lu after %u chunks\n",
+                  (unsigned long)event.seq_no,
+                  (unsigned)totalChunks);
+    return false;
+  }
+
+  Serial.printf("[PILOT] Window stream complete seq=%lu chunks=%u\n",
+                (unsigned long)event.seq_no,
+                (unsigned)totalChunks);
+  return true;
 }
 
 static bool flushOnePendingPilotEvent() {

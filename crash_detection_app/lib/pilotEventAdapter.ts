@@ -61,12 +61,15 @@ export type CandidateStreamMessage =
       samples: number | null;
       features: number | null;
       encoding: string | null;
+      bytes: number | null;
+      chunks: number | null;
       rawPayload: string;
     }
   | {
       kind: "window_chunk";
       seq: number | null;
       index: number | null;
+      total: number | null;
       data: string;
       rawPayload: string;
     }
@@ -231,46 +234,74 @@ function parseCandidateMetaPayload(rawPayload: string): CandidateMetaPayload | n
 export function parseCandidateStreamMessage(
   rawPayload: string
 ): CandidateStreamMessage {
-  if (rawPayload.startsWith("CANDIDATE_EVENT|")) {
-    const payload = parseStructuredPayload(rawPayload);
+  const normalizedPayload = rawPayload.trim();
+
+  if (normalizedPayload.startsWith("CANDIDATE_EVENT|")) {
+    const payload = parseStructuredPayload(normalizedPayload);
     if (payload) {
-      return { kind: "event", payload, rawPayload };
+      return { kind: "event", payload, rawPayload: normalizedPayload };
     }
     return { kind: "unknown", rawPayload };
   }
 
-  if (rawPayload.startsWith("CANDIDATE_META|")) {
-    const payload = parseCandidateMetaPayload(rawPayload);
+  if (normalizedPayload.startsWith("CANDIDATE_META|")) {
+    const payload = parseCandidateMetaPayload(normalizedPayload);
     if (payload) {
-      return { kind: "event_meta", payload, rawPayload };
+      return { kind: "event_meta", payload, rawPayload: normalizedPayload };
     }
     return { kind: "unknown", rawPayload };
   }
 
-  if (rawPayload.startsWith("WB|")) {
-    const parts = rawPayload.split("|");
+  if (normalizedPayload.startsWith("WB|")) {
+    const parts = normalizedPayload.split("|");
     return {
       kind: "window_begin",
       seq: parseNullableNumber(parts[1]),
       samples: null,
       features: null,
       encoding: null,
-      rawPayload,
+      bytes: null,
+      chunks: null,
+      rawPayload: normalizedPayload,
     };
   }
 
-  if (rawPayload.startsWith("WE|")) {
-    const parts = rawPayload.split("|");
+  if (normalizedPayload.startsWith("WE|")) {
+    const parts = normalizedPayload.split("|");
     return {
       kind: "window_end",
       seq: parseNullableNumber(parts[1]),
       chunks: parseNullableNumber(parts[2]),
-      rawPayload,
+      rawPayload: normalizedPayload,
     };
   }
 
-  if (rawPayload.startsWith("WINDOW_BEGIN|")) {
-    const keyValues = parseStructuredKeyValues(rawPayload);
+  if (normalizedPayload.startsWith("CRASH_BEGIN")) {
+    const keyValues = parseStructuredKeyValues(normalizedPayload);
+    return {
+      kind: "window_begin",
+      seq: keyValues ? parseNullableNumber(firstValue(keyValues, ["seq", "s"])) : null,
+      samples: DEFAULT_WINDOW_SAMPLES,
+      features: DEFAULT_WINDOW_FEATURES,
+      encoding: DEFAULT_WINDOW_ENCODING,
+      bytes: null,
+      chunks: null,
+      rawPayload: normalizedPayload,
+    };
+  }
+
+  if (normalizedPayload.startsWith("CRASH_END")) {
+    const keyValues = parseStructuredKeyValues(normalizedPayload);
+    return {
+      kind: "window_end",
+      seq: keyValues ? parseNullableNumber(firstValue(keyValues, ["seq", "s"])) : null,
+      chunks: null,
+      rawPayload: normalizedPayload,
+    };
+  }
+
+  if (normalizedPayload.startsWith("WINDOW_BEGIN|")) {
+    const keyValues = parseStructuredKeyValues(normalizedPayload);
     if (!keyValues) return { kind: "unknown", rawPayload };
 
     return {
@@ -279,37 +310,40 @@ export function parseCandidateStreamMessage(
       samples: parseNullableNumber(keyValues.samples),
       features: parseNullableNumber(keyValues.features),
       encoding: keyValues.encoding || null,
-      rawPayload,
+      bytes: parseNullableNumber(keyValues.bytes),
+      chunks: parseNullableNumber(keyValues.chunks),
+      rawPayload: normalizedPayload,
     };
   }
 
-  if (rawPayload.startsWith("WINDOW_CHUNK|")) {
-    const keyValues = parseStructuredKeyValues(rawPayload);
+  if (normalizedPayload.startsWith("WINDOW_CHUNK|")) {
+    const keyValues = parseStructuredKeyValues(normalizedPayload);
     if (!keyValues) return { kind: "unknown", rawPayload };
 
     return {
       kind: "window_chunk",
       seq: parseNullableNumber(keyValues.seq),
       index: parseNullableNumber(keyValues.index),
+      total: parseNullableNumber(keyValues.total),
       data: keyValues.data || "",
-      rawPayload,
+      rawPayload: normalizedPayload,
     };
   }
 
-  if (rawPayload.startsWith("WINDOW_END|")) {
-    const keyValues = parseStructuredKeyValues(rawPayload);
+  if (normalizedPayload.startsWith("WINDOW_END|")) {
+    const keyValues = parseStructuredKeyValues(normalizedPayload);
     if (!keyValues) return { kind: "unknown", rawPayload };
 
     return {
       kind: "window_end",
       seq: parseNullableNumber(keyValues.seq),
       chunks: parseNullableNumber(keyValues.chunks),
-      rawPayload,
+      rawPayload: normalizedPayload,
     };
   }
 
-  if (rawPayload.startsWith("CANDIDATE_WINDOW|")) {
-    const keyValues = parseStructuredKeyValues(rawPayload);
+  if (normalizedPayload.startsWith("CANDIDATE_WINDOW|")) {
+    const keyValues = parseStructuredKeyValues(normalizedPayload);
     if (!keyValues) return { kind: "unknown", rawPayload };
 
     return {
@@ -319,12 +353,12 @@ export function parseCandidateStreamMessage(
       totalChunks: parseNullableNumber(keyValues.total_chunks),
       encoding: keyValues.encoding || null,
       data: keyValues.data || "",
-      rawPayload,
+      rawPayload: normalizedPayload,
     };
   }
 
-  if (rawPayload.startsWith("CANDIDATE_WINDOW_END|")) {
-    const keyValues = parseStructuredKeyValues(rawPayload);
+  if (normalizedPayload.startsWith("CANDIDATE_WINDOW_END|")) {
+    const keyValues = parseStructuredKeyValues(normalizedPayload);
     if (!keyValues) return { kind: "unknown", rawPayload };
 
     return {
@@ -333,15 +367,61 @@ export function parseCandidateStreamMessage(
       samples: parseNullableNumber(keyValues.samples),
       features: parseNullableNumber(keyValues.features),
       encoding: keyValues.encoding || null,
-      rawPayload,
+      rawPayload: normalizedPayload,
     };
   }
 
-  if (rawPayload.startsWith("CRASH DETECTED")) {
-    return { kind: "legacy_event", rawPayload };
+  if (normalizedPayload.startsWith("CRASH DETECTED")) {
+    return { kind: "legacy_event", rawPayload: normalizedPayload };
   }
 
   return { kind: "unknown", rawPayload };
+}
+
+export function decodeWindowDumpToSamples(params: {
+  dump: string;
+  expectedSamples: number | null;
+  expectedFeatures: number | null;
+}): number[][] | null {
+  if (!params.dump) return null;
+
+  const expectedSamples = params.expectedSamples ?? DEFAULT_WINDOW_SAMPLES;
+  const expectedFeatures = params.expectedFeatures ?? DEFAULT_WINDOW_FEATURES;
+  const lines = params.dump.split(/\r?\n/);
+  const sampleMap = new Map<number, number[]>();
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const match = trimmed.match(
+      /^(\d+)\.\,\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),?$/
+    );
+    if (!match) continue;
+
+    const index = Number(match[1]);
+    const values = match.slice(2).map((value) => Number(value));
+    if (!Number.isInteger(index) || values.length !== expectedFeatures) {
+      continue;
+    }
+
+    sampleMap.set(index, values);
+  }
+
+  if (sampleMap.size !== expectedSamples) {
+    return null;
+  }
+
+  const samples: number[][] = [];
+  for (let index = 0; index < expectedSamples; index += 1) {
+    const row = sampleMap.get(index);
+    if (!row || row.length !== expectedFeatures) {
+      return null;
+    }
+    samples.push(row);
+  }
+
+  return samples;
 }
 
 export function decodeWindowHexToSamples(params: {
@@ -465,6 +545,8 @@ export function createCandidateEvent(
     imuWindowSamples: structured?.windowSamples ?? DEFAULT_WINDOW_SAMPLES,
     imuWindowFeatures: structured?.windowFeatures ?? DEFAULT_WINDOW_FEATURES,
     imuWindowComplete: false,
+    imuWindowChunkCount: null,
+    imuWindowExpectedChunks: null,
     duplicateSuspected,
     duplicateGroupKey,
     label: null,

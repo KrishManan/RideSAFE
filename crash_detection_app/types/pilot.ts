@@ -55,6 +55,8 @@ export type CandidateEvent = {
   imuWindowSamples: number | null;
   imuWindowFeatures: number | null;
   imuWindowComplete: boolean;
+  imuWindowChunkCount: number | null;
+  imuWindowExpectedChunks: number | null;
   duplicateSuspected: boolean;
   duplicateGroupKey: string | null;
   label: EventLabel | null;

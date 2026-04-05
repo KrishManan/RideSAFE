@@ -34,6 +34,7 @@ import notifee, { EventType } from "@notifee/react-native";
 
 import {
   createCandidateEvent,
+  decodeWindowDumpToSamples,
   decodeWindowHexToSamples,
   parseCandidateStreamMessage,
 } from "../lib/pilotEventAdapter";
@@ -172,6 +173,7 @@ type PendingWindowAssembly = {
   encoding: string | null;
   expectedSamples: number | null;
   expectedFeatures: number | null;
+  expectedBytes: number | null;
   expectedChunks: number | null;
   receivedChunks: Map<number, string>;
   endReceived: boolean;
@@ -715,6 +717,18 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
     []
   );
 
+  const findLatestPendingWindowEvent = useCallback((shift: ShiftSession) => {
+    const incompleteEvents = shift.events.filter(
+      (event) => event.firmwareEventSeq != null && !event.imuWindowComplete
+    );
+    const candidates = incompleteEvents.length > 0 ? incompleteEvents : shift.events;
+    return [...candidates].sort((left, right) => {
+      const leftSeq = left.firmwareEventSeq ?? 0;
+      const rightSeq = right.firmwareEventSeq ?? 0;
+      return rightSeq - leftSeq;
+    })[0] ?? null;
+  }, []);
+
   const finalizeWindowAssembly = useCallback(
     async (assemblyKey: string) => {
       const assembly = pendingWindowAssembliesRef.current[assemblyKey];
@@ -722,30 +736,68 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         return null;
       }
 
-      if (
-        assembly.expectedChunks != null &&
-        assembly.receivedChunks.size < assembly.expectedChunks
-      ) {
+      if (assembly.expectedChunks != null) {
+        if (assembly.receivedChunks.size !== assembly.expectedChunks) {
+          return null;
+        }
+
+        for (let index = 0; index < assembly.expectedChunks; index += 1) {
+          if (!assembly.receivedChunks.has(index)) {
+            appendLog(
+              `Pilot IMU window missing chunk ${index} for seq ${assembly.firmwareEventSeq}.`
+            );
+            return null;
+          }
+        }
+      }
+
+      if (assembly.receivedChunks.size === 0) {
         return null;
       }
 
       const orderedChunks = [...assembly.receivedChunks.entries()].sort(
         ([left], [right]) => left - right
       );
-      const joinedHex = orderedChunks.map(([, chunk]) => chunk).join("");
-      if (!joinedHex) {
+      const joinedPayload = orderedChunks.map(([, chunk]) => chunk).join("");
+      if (!joinedPayload) {
+        appendLog(
+          `Pilot IMU window end reached with no snapshot payload for seq ${assembly.firmwareEventSeq}.`
+        );
+        return null;
+      }
+
+      if (
+        assembly.encoding === "i16_le_hex_ax_ay_az_gx_gy_gz" &&
+        assembly.expectedBytes != null &&
+        joinedPayload.length !== assembly.expectedBytes * 2
+      ) {
+        appendLog(
+          `Pilot IMU window hex length mismatch for seq ${assembly.firmwareEventSeq} ` +
+            `(expected=${assembly.expectedBytes * 2}, got=${joinedPayload.length}).`
+        );
         return null;
       }
 
       assembly.finalizing = true;
-      const imuWindow = decodeWindowHexToSamples({
-        hex: joinedHex,
-        expectedSamples: assembly.expectedSamples,
-        expectedFeatures: assembly.expectedFeatures,
-      });
+      const imuWindow =
+        assembly.encoding === "text_lines_ax_ay_az_gx_gy_gz"
+          ? decodeWindowDumpToSamples({
+              dump: joinedPayload,
+              expectedSamples: assembly.expectedSamples,
+              expectedFeatures: assembly.expectedFeatures,
+            })
+          : decodeWindowHexToSamples({
+              hex: joinedPayload,
+              expectedSamples: assembly.expectedSamples,
+              expectedFeatures: assembly.expectedFeatures,
+            });
 
       if (!imuWindow) {
-        appendLog(`Failed to decode pilot IMU window for seq ${assembly.firmwareEventSeq}.`);
+        appendLog(
+          `Failed to decode pilot IMU window for seq ${assembly.firmwareEventSeq} ` +
+            `(chunks=${assembly.receivedChunks.size}, payloadLen=${joinedPayload.length}, ` +
+            `samples=${assembly.expectedSamples ?? "?"}, features=${assembly.expectedFeatures ?? "?"}).`
+        );
         delete pendingWindowAssembliesRef.current[assemblyKey];
         return null;
       }
@@ -768,6 +820,9 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
                 imuWindowFeatures:
                   assembly.expectedFeatures ?? imuWindow[0]?.length ?? null,
                 imuWindowComplete: true,
+                imuWindowChunkCount: assembly.receivedChunks.size,
+                imuWindowExpectedChunks:
+                  assembly.expectedChunks ?? assembly.receivedChunks.size,
               }
             : event
         ),
@@ -831,6 +886,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
             nextEvent.imuWindowSamples ?? previousAssembly?.expectedSamples ?? null,
           expectedFeatures:
             nextEvent.imuWindowFeatures ?? previousAssembly?.expectedFeatures ?? null,
+          expectedBytes: previousAssembly?.expectedBytes ?? null,
           expectedChunks: previousAssembly?.expectedChunks ?? null,
           receivedChunks: previousAssembly?.receivedChunks ?? new Map<number, string>(),
           endReceived: previousAssembly?.endReceived ?? false,
@@ -928,6 +984,8 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
                   message.payload.windowSamples ?? event.imuWindowSamples,
                 imuWindowFeatures:
                   message.payload.windowFeatures ?? event.imuWindowFeatures,
+                imuWindowExpectedChunks: event.imuWindowExpectedChunks,
+                imuWindowChunkCount: event.imuWindowChunkCount,
               }
             : event
         ),
@@ -949,6 +1007,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           message.payload.windowSamples ?? previousAssembly?.expectedSamples ?? null,
         expectedFeatures:
           message.payload.windowFeatures ?? previousAssembly?.expectedFeatures ?? null,
+        expectedBytes: previousAssembly?.expectedBytes ?? null,
         expectedChunks: previousAssembly?.expectedChunks ?? null,
         receivedChunks: previousAssembly?.receivedChunks ?? new Map<number, string>(),
         endReceived: previousAssembly?.endReceived ?? false,
@@ -968,38 +1027,50 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       const message = parseCandidateStreamMessage(rawPayload);
-      if (message.kind !== "window_begin" || message.seq == null) {
+      if (message.kind !== "window_begin") {
+        return null;
+      }
+
+      const targetEvent =
+        (message.seq != null
+          ? shift.events.find((event) => event.firmwareEventSeq === message.seq) ?? null
+          : null) ?? findLatestPendingWindowEvent(shift);
+      const targetSeq = message.seq ?? targetEvent?.firmwareEventSeq ?? null;
+      if (targetSeq == null) {
+        appendLog("Pilot window begin received without a matching candidate event.");
         return null;
       }
 
       const assemblyKey = buildWindowAssemblyKey(
         shift.shiftId,
         connectedDeviceRef.current?.id ?? null,
-        message.seq
+        targetSeq
       );
       const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
 
       pendingWindowAssembliesRef.current[assemblyKey] = {
         shiftId: previousAssembly?.shiftId ?? shift.shiftId,
         deviceId: connectedDeviceRef.current?.id ?? null,
-        firmwareEventSeq: message.seq,
-        eventId: previousAssembly?.eventId ?? null,
+        firmwareEventSeq: targetSeq,
+        eventId: previousAssembly?.eventId ?? targetEvent?.eventId ?? null,
         encoding:
           message.encoding ??
           previousAssembly?.encoding ??
           "i16_le_hex_ax_ay_az_gx_gy_gz",
         expectedSamples: message.samples ?? previousAssembly?.expectedSamples ?? 128,
         expectedFeatures: message.features ?? previousAssembly?.expectedFeatures ?? 6,
-        expectedChunks: null,
+        expectedBytes: message.bytes ?? previousAssembly?.expectedBytes ?? null,
+        expectedChunks: message.chunks ?? previousAssembly?.expectedChunks ?? null,
         receivedChunks: new Map<number, string>(),
         endReceived: false,
         finalizing: false,
       };
       currentWindowAssemblyKeyRef.current = assemblyKey;
+      appendLog(`Pilot window assembly started for seq ${targetSeq}.`);
 
       return null;
     },
-    [buildWindowAssemblyKey]
+    [appendLog, buildWindowAssemblyKey, findLatestPendingWindowEvent]
   );
 
   const recordPilotWindowChunk = useCallback(
@@ -1012,15 +1083,13 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
       const message = parseCandidateStreamMessage(rawPayload);
       const isNewChunk = message.kind === "window_chunk";
       const isLegacyChunk = message.kind === "legacy_window_chunk";
-      const isRawHexChunk =
+      const isStreamChunk =
         message.kind === "unknown" &&
-        currentWindowAssemblyKeyRef.current != null &&
-        /^[0-9A-F]+$/i.test(rawPayload) &&
-        rawPayload.length % 2 === 0;
+        currentWindowAssemblyKeyRef.current != null;
 
       if (
-        (!isNewChunk && !isLegacyChunk && !isRawHexChunk) ||
-        (!isRawHexChunk && message.seq == null) ||
+        (!isNewChunk && !isLegacyChunk && !isStreamChunk) ||
+        (!isStreamChunk && message.seq == null) ||
         (isNewChunk
           ? message.index == null
           : isLegacyChunk
@@ -1030,7 +1099,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
         return null;
       }
 
-      const assemblyKey = isRawHexChunk
+      const assemblyKey = isStreamChunk
         ? currentWindowAssemblyKeyRef.current!
         : buildWindowAssemblyKey(
             shift.shiftId,
@@ -1039,12 +1108,12 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           );
       const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
       const receivedChunks = previousAssembly?.receivedChunks ?? new Map<number, string>();
-      const chunkIndex = isRawHexChunk
+      const chunkIndex = isStreamChunk
         ? receivedChunks.size + 1
         : isNewChunk
         ? message.index!
         : message.chunk!;
-      const chunkData = isRawHexChunk ? rawPayload : message.data;
+      const chunkData = isStreamChunk ? rawPayload : message.data;
       receivedChunks.set(chunkIndex, chunkData);
 
       pendingWindowAssembliesRef.current[assemblyKey] = {
@@ -1057,17 +1126,25 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
           : previousAssembly?.encoding ?? null,
         expectedSamples: previousAssembly?.expectedSamples ?? null,
         expectedFeatures: previousAssembly?.expectedFeatures ?? null,
-        expectedChunks: isLegacyChunk
+        expectedBytes: previousAssembly?.expectedBytes ?? null,
+        expectedChunks: isNewChunk
+          ? message.total ?? previousAssembly?.expectedChunks ?? null
+          : isLegacyChunk
           ? message.totalChunks ?? previousAssembly?.expectedChunks ?? null
           : previousAssembly?.expectedChunks ?? null,
         receivedChunks,
         endReceived: previousAssembly?.endReceived ?? false,
         finalizing: previousAssembly?.finalizing ?? false,
       };
+      appendLog(
+        `Pilot window chunk appended for seq ${
+          pendingWindowAssembliesRef.current[assemblyKey].firmwareEventSeq
+        } (${receivedChunks.size} chunks).`
+      );
 
       return finalizeWindowAssembly(assemblyKey);
     },
-    [buildWindowAssemblyKey, finalizeWindowAssembly]
+    [appendLog, buildWindowAssemblyKey, finalizeWindowAssembly]
   );
 
   const completePilotWindow = useCallback(
@@ -1081,41 +1158,57 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
       const isNewEnd = message.kind === "window_end";
       const isLegacyEnd = message.kind === "legacy_window_end";
 
-      if ((!isNewEnd && !isLegacyEnd) || message.seq == null) {
+      if (!isNewEnd && !isLegacyEnd) {
         return null;
       }
 
-      const assemblyKey = buildWindowAssemblyKey(
-        shift.shiftId,
-        connectedDeviceRef.current?.id ?? null,
-        message.seq
-      );
+      const assemblyKey =
+        message.seq != null
+          ? buildWindowAssemblyKey(
+              shift.shiftId,
+              connectedDeviceRef.current?.id ?? null,
+              message.seq
+            )
+          : currentWindowAssemblyKeyRef.current;
+      if (!assemblyKey) {
+        appendLog("Pilot window end received without an active assembly.");
+        return null;
+      }
       const previousAssembly = pendingWindowAssembliesRef.current[assemblyKey];
+      if (!previousAssembly) {
+        appendLog("Pilot window end received for an unknown assembly.");
+        return null;
+      }
       pendingWindowAssembliesRef.current[assemblyKey] = {
-        shiftId: previousAssembly?.shiftId ?? shift.shiftId,
+        shiftId: previousAssembly.shiftId ?? shift.shiftId,
         deviceId: connectedDeviceRef.current?.id ?? null,
-        firmwareEventSeq: message.seq,
-        eventId: previousAssembly?.eventId ?? null,
+        firmwareEventSeq: previousAssembly.firmwareEventSeq,
+        eventId: previousAssembly.eventId ?? null,
         encoding: isLegacyEnd
-          ? message.encoding ?? previousAssembly?.encoding ?? null
-          : previousAssembly?.encoding ?? null,
+          ? message.encoding ?? previousAssembly.encoding ?? null
+          : previousAssembly.encoding ?? null,
         expectedSamples: isLegacyEnd
-          ? message.samples ?? previousAssembly?.expectedSamples ?? null
-          : previousAssembly?.expectedSamples ?? null,
+          ? message.samples ?? previousAssembly.expectedSamples ?? null
+          : previousAssembly.expectedSamples ?? null,
         expectedFeatures: isLegacyEnd
-          ? message.features ?? previousAssembly?.expectedFeatures ?? null
-          : previousAssembly?.expectedFeatures ?? null,
+          ? message.features ?? previousAssembly.expectedFeatures ?? null
+          : previousAssembly.expectedFeatures ?? null,
+        expectedBytes: previousAssembly.expectedBytes ?? null,
         expectedChunks: isNewEnd
-          ? message.chunks ?? previousAssembly?.expectedChunks ?? null
-          : previousAssembly?.expectedChunks ?? null,
-        receivedChunks: previousAssembly?.receivedChunks ?? new Map<number, string>(),
+          ? message.chunks ?? previousAssembly.expectedChunks ?? null
+          : previousAssembly.expectedChunks ?? null,
+        receivedChunks: previousAssembly.receivedChunks ?? new Map<number, string>(),
         endReceived: true,
-        finalizing: previousAssembly?.finalizing ?? false,
+        finalizing: previousAssembly.finalizing ?? false,
       };
+      appendLog(
+        `Pilot window assembly ending for seq ${previousAssembly.firmwareEventSeq} ` +
+          `(${previousAssembly.receivedChunks.size} chunks received).`
+      );
 
       return finalizeWindowAssembly(assemblyKey);
     },
-    [buildWindowAssemblyKey, finalizeWindowAssembly]
+    [appendLog, buildWindowAssemblyKey, finalizeWindowAssembly]
   );
 
   const requestLocationPermission = useCallback(async () => {
@@ -1523,11 +1616,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
             await recordPilotEvent(decodedPayload);
             return;
           case "unknown":
-            if (
-              currentWindowAssemblyKeyRef.current != null &&
-              /^[0-9A-F]+$/i.test(decodedPayload) &&
-              decodedPayload.length % 2 === 0
-            ) {
+            if (currentWindowAssemblyKeyRef.current != null) {
               await recordPilotWindowChunk(decodedPayload);
               return;
             }
@@ -1889,7 +1978,7 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
               }
               if (!characteristic?.value) return;
 
-              const decoded = decodeValue(characteristic).trim();
+              const decoded = decodeValue(characteristic);
               crashPayloadChainRef.current = crashPayloadChainRef.current
                 .catch(() => undefined)
                 .then(async () => {
