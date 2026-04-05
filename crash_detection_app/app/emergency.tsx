@@ -8,9 +8,11 @@ import {
   View,
 } from "react-native";
 
+import { useUiLanguage } from "../lib/uiLanguage";
 import { useCrash } from "../providers/CrashProvider";
 
 export default function EmergencyScreen() {
+  const { t } = useUiLanguage();
   const {
     emergencyNumber,
     emergencyMessage,
@@ -24,32 +26,36 @@ export default function EmergencyScreen() {
   } = useCrash();
 
   const deviceStatusText = (() => {
-    if (!connectedDevice) return "No RideSAFE device connected.";
+    if (!connectedDevice) return t("emergency.noDevice");
     if (!isCrashDevice) {
-      return `Connected to ${connectedDevice.name ?? "device"}, but it is not a RideSAFE crash device.`;
+      return t("emergency.notCrashDevice", {
+        name: connectedDevice.name ?? "device",
+      });
     }
-    return `Connected to ${connectedDevice.name ?? "RideSAFE device"}.`;
+    return t("emergency.connectedTo", {
+      name: connectedDevice.name ?? "RideSAFE device",
+    });
   })();
 
   return (
     <ScrollView className="flex-1 bg-dark-100 px-4 pt-10">
       <View className="mb-6">
         <Text className="text-2xl font-semibold text-white">
-          Operating Mode
+          {t("emergency.title")}
         </Text>
         <Text className="mt-2 text-sm text-light-300">
-          Use standard mode for the current emergency-confirmation flow, or pilot
-          mode for shift-based data collection and review.
+          {t("emergency.subtitle")}
         </Text>
       </View>
 
       <View className="mb-6 rounded-2xl border border-dark-100 bg-dark-200 p-4">
         <View className="flex-row items-center justify-between">
           <View className="flex-1 pr-4">
-            <Text className="text-base font-semibold text-white">Pilot Mode</Text>
+            <Text className="text-base font-semibold text-white">
+              {t("emergency.pilotMode")}
+            </Text>
             <Text className="mt-1 text-sm text-light-300">
-              Disable emergency escalation and collect candidate events into
-              labeled shift logs.
+              {t("emergency.pilotDescription")}
             </Text>
           </View>
 
@@ -63,28 +69,31 @@ export default function EmergencyScreen() {
         </View>
 
         <Text className="mt-3 text-sm text-light-100">
-          Current mode: {pilotModeEnabled ? "Pilot" : "Standard"}
+          {t("emergency.currentMode", {
+            mode: pilotModeEnabled
+              ? t("emergency.mode.pilot")
+              : t("emergency.mode.standard"),
+          })}
         </Text>
 
         {pilotModeEnabled && (
           <View className="mt-3 rounded-xl bg-emerald-500/10 p-3">
             <Text className="text-sm text-emerald-200">
-              Pilot mode is active. Incoming crash indications will be cataloged
-              during an active shift and will not trigger SMS or calling.
+              {t("emergency.pilotActive")}
             </Text>
           </View>
         )}
 
         {activeShift && (
           <Text className="mt-3 text-xs text-amber-200">
-            Pilot mode stays locked while a shift is active.
+            {t("emergency.pilotLocked")}
           </Text>
         )}
       </View>
 
       <View className="mb-6 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
         <Text className="mb-1 text-xs uppercase tracking-wide text-light-300">
-          Device Status
+          {t("emergency.deviceStatus")}
         </Text>
         <Text className="text-sm text-white">{deviceStatusText}</Text>
       </View>
@@ -95,16 +104,15 @@ export default function EmergencyScreen() {
         }`}
       >
         <Text className="mb-2 text-base font-medium text-white">
-          Emergency Phone Number
+          {t("emergency.phoneTitle")}
         </Text>
         <Text className="mb-2 text-xs text-light-300">
-          This number is used in standard mode if you do not respond to the crash
-          alert in time.
+          {t("emergency.phoneHelp")}
         </Text>
 
         <TextInput
           className="rounded-xl border border-dark-100 bg-dark-200 px-3 py-2 text-white"
-          placeholder="Enter emergency phone number"
+          placeholder={t("emergency.phonePlaceholder")}
           placeholderTextColor="#9CA4AB"
           keyboardType="phone-pad"
           value={emergencyNumber}
@@ -112,7 +120,7 @@ export default function EmergencyScreen() {
         />
 
         <Text className="mt-1 text-xs text-light-300">
-          Include country code if needed (e.g. +86..., +1...).
+          {t("emergency.phoneCountryCode")}
         </Text>
       </View>
 
@@ -122,15 +130,15 @@ export default function EmergencyScreen() {
         }`}
       >
         <Text className="mb-2 text-base font-medium text-white">
-          Emergency SMS Message
+          {t("emergency.smsTitle")}
         </Text>
         <Text className="mb-2 text-xs text-light-300">
-          This text is pre-filled for emergency outreach in standard mode.
+          {t("emergency.smsHelp")}
         </Text>
 
         <TextInput
           className="min-h-[120px] rounded-xl border border-dark-100 bg-dark-200 px-3 py-2 text-white"
-          placeholder="Type the message to send in an emergency..."
+          placeholder={t("emergency.smsPlaceholder")}
           placeholderTextColor="#9CA4AB"
           value={emergencyMessage}
           onChangeText={setEmergencyMessage}
@@ -139,20 +147,17 @@ export default function EmergencyScreen() {
         />
 
         <Text className="mt-1 text-xs text-light-300">
-          {`Length: ${emergencyMessage.length} characters`}
+          {t("emergency.smsLength", { count: emergencyMessage.length })}
         </Text>
       </View>
 
       <View className="mb-10">
         <Text className="text-[11px] leading-4 text-light-300">
-          Standard mode keeps the current crash confirmation, SMS, and calling
-          behavior. Pilot mode keeps everything local-first for later review and
-          JSON export.
+          {t("emergency.footer")}
         </Text>
         {Platform.OS === "android" && (
           <Text className="mt-1 text-[11px] leading-4 text-light-300">
-            Make sure this app has Bluetooth, phone, and SMS permissions in system
-            settings when testing standard mode.
+            {t("emergency.footerAndroid")}
           </Text>
         )}
       </View>

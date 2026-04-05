@@ -4,19 +4,24 @@ import { useRouter } from "expo-router";
 import React from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 
+import { useUiLanguage } from "../lib/uiLanguage";
 import { crashActionFromNotification } from "../providers/crashActionBridge";
 import { useCrash } from "../providers/CrashProvider";
 
-function formatNoCrashSubtype(subtype: string): string {
+function formatNoCrashSubtype(subtype: string, t: (key: string) => string): string {
   switch (subtype) {
     case "regular_riding_activity":
-      return "Regular Riding Activity";
+      return t("label.regularRiding");
     case "helmet_handling":
-      return "Handling the Helmet";
+      return t("label.helmetHandling");
+    case "hard_brake":
+      return t("label.hardBrake");
+    case "pothole_bump":
+      return t("label.potholeBump");
+    case "curb_hit":
+      return t("label.curbHit");
     default:
-      return subtype
-        .replace(/_/g, " ")
-        .replace(/\b\w/g, (char) => char.toUpperCase());
+      return t("label.unknown");
   }
 }
 
@@ -28,6 +33,7 @@ notifee.onBackgroundEvent(async ({ type, detail }) => {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { t } = useUiLanguage();
   const {
     connectedDevice,
     isCrashDevice,
@@ -90,27 +96,27 @@ export default function HomeScreen() {
     <ScrollView className="flex-1 bg-dark-100 px-4 pt-12">
       <View className="mb-6">
         <Text className="text-center text-2xl font-semibold text-white">
-          RideSAFE Crash Detection
+          {t("home.title")}
         </Text>
         <Text className="mt-1 text-center text-xs text-white">
-          {pilotModeEnabled
-            ? "Pilot mode is active. Collect candidate events, review them, and export structured shift logs."
-            : "Monitor your helmet and auto-alert contacts in case of a crash."}
+          {pilotModeEnabled ? t("home.subtitle.pilot") : t("home.subtitle.standard")}
         </Text>
       </View>
 
       {pilotModeEnabled && (
         <View className="mb-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-          <Text className="text-base font-semibold text-white">Pilot Mode</Text>
+          <Text className="text-base font-semibold text-white">
+            {t("home.pilotMode")}
+          </Text>
           <Text className="mt-2 text-sm text-light-200">
-            Emergency escalation is disabled while pilot mode is enabled. Start a
-            shift to record candidate events locally.
+            {t("home.pilotDescription")}
           </Text>
           <Text className="mt-3 text-sm text-light-100">
-            Shift: {activeShift ? "Active" : "Not started"}
+            {t("home.shift")}:{" "}
+            {activeShift ? t("home.shift.active") : t("home.shift.notStarted")}
           </Text>
           <Text className="text-sm text-light-100">
-            Unlabeled events: {activeShift ? unlabeledEventCount : 0}
+            {t("home.unlabeledEvents")}: {activeShift ? unlabeledEventCount : 0}
           </Text>
 
           <View className="mt-4 flex-row flex-wrap gap-3">
@@ -121,7 +127,9 @@ export default function HomeScreen() {
               disabled={!!activeShift || !deviceConnected}
               onPress={() => void handleStartShift()}
             >
-              <Text className="text-sm font-semibold text-white">Start Shift</Text>
+              <Text className="text-sm font-semibold text-white">
+                {t("home.startShift")}
+              </Text>
             </Pressable>
 
             <Pressable
@@ -131,7 +139,9 @@ export default function HomeScreen() {
               disabled={!activeShift}
               onPress={() => void handleEndShift()}
             >
-              <Text className="text-sm font-semibold text-white">End Shift</Text>
+              <Text className="text-sm font-semibold text-white">
+                {t("home.endShift")}
+              </Text>
             </Pressable>
 
             <Pressable
@@ -146,25 +156,25 @@ export default function HomeScreen() {
               }
             >
               <Text className="text-sm font-semibold text-white">
-                {activeShift ? "Review Active Shift" : "Shift History"}
+                {activeShift ? t("home.reviewActiveShift") : t("home.shiftHistory")}
               </Text>
             </Pressable>
           </View>
 
           {!deviceConnected && (
             <Text className="mt-3 text-xs text-amber-200">
-              Connect a RideSAFE crash device before starting a pilot shift.
+              {t("home.connectDeviceBeforeShift")}
             </Text>
           )}
 
           {activeShift && (
             <View className="mt-4 rounded-2xl border border-dark-100 bg-dark-200/60 p-4">
               <Text className="text-sm font-semibold text-white">
-                Recent Candidate Events
+                {t("home.recentCandidateEvents")}
               </Text>
               {recentCandidateEvents.length === 0 ? (
                 <Text className="mt-2 text-sm text-light-300">
-                  No candidate events captured yet for this shift.
+                  {t("home.noCandidateEvents")}
                 </Text>
               ) : (
                 recentCandidateEvents.map((event) => (
@@ -176,19 +186,21 @@ export default function HomeScreen() {
                       {new Date(event.receivedAt).toLocaleString()}
                     </Text>
                     <Text className="mt-1 text-sm text-emerald-300">
-                      Max acceleration:{" "}
+                      {t("home.maxAcceleration")}:{" "}
                       {event.parsedTriggerInfo.maxG != null
                         ? `${event.parsedTriggerInfo.maxG.toFixed(2)} g`
-                        : "Unavailable"}
+                        : t("home.unavailable")}
                     </Text>
                     <Text className="mt-1 text-xs text-light-300">
                       {event.label
                         ? event.label.kind === "no_crash"
-                          ? `No Crash - ${formatNoCrashSubtype(event.label.subtype)}`
+                          ? t("event.label.noCrash", {
+                              subtype: formatNoCrashSubtype(event.label.subtype, t),
+                            })
                           : event.label.kind === "crash"
-                          ? "Crash"
-                          : "Unsure"
-                        : "Unlabeled"}
+                          ? t("event.label.crash")
+                          : t("event.label.unsure")
+                        : t("event.label.unlabeled")}
                     </Text>
                   </View>
                 ))
@@ -200,7 +212,9 @@ export default function HomeScreen() {
 
       <View className="mb-4 rounded-2xl border border-slate-800 bg-dark-200 p-4">
         <View className="mb-2 flex-row items-center justify-between">
-          <Text className="text-base font-semibold text-white">Device Status</Text>
+          <Text className="text-base font-semibold text-white">
+            {t("home.deviceStatus")}
+          </Text>
           <View
             className={`rounded-full px-2 py-1 ${
               deviceConnected ? "bg-emerald-500/10" : "bg-red-500/10"
@@ -211,19 +225,21 @@ export default function HomeScreen() {
                 deviceConnected ? "text-emerald-400" : "text-red-400"
               }`}
             >
-              {deviceConnected ? "Connected" : "Not Connected"}
+              {deviceConnected ? t("home.connected") : t("home.notConnected")}
             </Text>
           </View>
         </View>
 
         <Text className="mb-1 text-sm text-white">
           {deviceConnected
-            ? `Connected to ${connectedDevice?.name ?? "RideSAFE Device"}`
-            : "No RideSAFE device currently connected over Bluetooth."}
+            ? t("home.connectedTo", {
+                name: connectedDevice?.name ?? t("home.ridesafeDevice"),
+              })
+            : t("home.noDevice")}
         </Text>
 
         <View className="mb-3 flex-row items-center">
-          <Text className="mr-1 text-sm text-white">Battery:</Text>
+          <Text className="mr-1 text-sm text-white">{t("home.battery")}:</Text>
           <Ionicons name={batteryIcon} size={18} color={batteryIconColor} />
           <Text className="ml-1 font-semibold text-white">{batteryDisplay}</Text>
         </View>
@@ -233,19 +249,21 @@ export default function HomeScreen() {
           onPress={() => router.push("./device")}
         >
           <Text className="text-sm font-semibold text-white">
-            {deviceConnected ? "Go to Device Page" : "Connect"}
+            {deviceConnected ? t("home.goToDevicePage") : t("home.connect")}
           </Text>
         </Pressable>
       </View>
 
       <View className="mb-4 rounded-2xl border border-slate-800 bg-dark-200 p-4">
         <Text className="mb-2 text-base font-semibold text-white">
-          Emergency Contact
+          {t("home.emergencyContact")}
         </Text>
 
         {hasEmergencyNumber ? (
           <>
-            <Text className="mb-1 text-sm text-white">Current emergency number:</Text>
+            <Text className="mb-1 text-sm text-white">
+              {t("home.currentEmergencyNumber")}
+            </Text>
             <Text className="mb-3 text-lg font-semibold text-white">
               {emergencyNumber}
             </Text>
@@ -254,22 +272,21 @@ export default function HomeScreen() {
               onPress={() => router.push("./emergency")}
             >
               <Text className="text-sm font-semibold text-white">
-                Edit Operating Mode / Emergency Settings
+                {t("home.editEmergencySettings")}
               </Text>
             </Pressable>
           </>
         ) : (
           <>
             <Text className="mb-3 text-sm text-white">
-              No emergency contact set. Configure it on the Emergency tab for
-              standard mode.
+              {t("home.noEmergencyContact")}
             </Text>
             <Pressable
               className="self-start rounded-full bg-darkaccent px-4 py-2"
               onPress={() => router.push("./emergency")}
             >
               <Text className="text-sm font-semibold text-white">
-                Open Emergency Settings
+                {t("home.openEmergencySettings")}
               </Text>
             </Pressable>
           </>
@@ -278,10 +295,10 @@ export default function HomeScreen() {
 
       <View className="mb-6 rounded-2xl border border-slate-800 bg-dark-200 p-4">
         <Text className="mb-2 text-base font-semibold text-white">
-          Live Acceleration Data
+          {t("home.liveAccelerationData")}
         </Text>
         <Text className="mb-3 text-xs text-white">
-          Showing the latest state payload from your RideSAFE helmet.
+          {t("home.liveAccelerationSubtitle")}
         </Text>
 
         <View className="rounded-xl border border-slate-800 bg-dark-200 px-3 py-2">
@@ -292,10 +309,7 @@ export default function HomeScreen() {
           ) : (
             <View className="items-center justify-center">
               <Text className="text-center text-sm text-white">
-                No live data available.
-                {"\n"}
-                Connect a RideSAFE device on the Device tab to see real-time
-                acceleration values.
+                {t("home.noLiveData")}
               </Text>
             </View>
           )}

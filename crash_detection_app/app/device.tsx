@@ -1,4 +1,4 @@
-// app/device.tsx
+import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import {
   ActivityIndicator,
@@ -7,31 +7,29 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useCrash } from "../providers/CrashProvider"; // <-- adjust relative path
-import { Ionicons } from "@expo/vector-icons";
 
-const getDeviceName = (device: any) =>
-  device?.name || device?.localName || "Unnamed device";
+import { useUiLanguage } from "../lib/uiLanguage";
+import { useCrash } from "../providers/CrashProvider";
+
+const getDeviceName = (device: any, fallbackName: string) =>
+  device?.name || device?.localName || fallbackName;
 
 export default function DeviceScreen() {
+  const { t } = useUiLanguage();
   const {
     isScanning,
     devices,
     connectedDevice,
     isCrashDevice,
     batteryPercent,
-    isBatteryCharging, // ⬅️ from context
+    isBatteryCharging,
     startScan,
     stopScan,
     connectTo,
     disconnect,
   } = useCrash();
 
-  // CrashProvider gives us a DeviceMap, so convert to an array for FlatList
-  const deviceList = React.useMemo(
-    () => Object.values(devices),
-    [devices]
-  );
+  const deviceList = React.useMemo(() => Object.values(devices), [devices]);
 
   const handleConnect = (device: any) => {
     if (connectedDevice) return;
@@ -43,9 +41,7 @@ export default function DeviceScreen() {
     void disconnect();
   };
 
-  const batteryDisplay =
-    batteryPercent != null ? `${batteryPercent}%` : "--";
-
+  const batteryDisplay = batteryPercent != null ? `${batteryPercent}%` : "--";
   const batteryIconName =
     batteryPercent == null
       ? ("battery-dead" as const)
@@ -59,39 +55,37 @@ export default function DeviceScreen() {
     isBatteryCharging ? ("battery-charging" as const) : batteryIconName;
 
   const batteryIconColor = isBatteryCharging ? "#22c55e" : "#e5e7eb";
-
+  const unnamedDevice = t("device.unnamed");
 
   return (
     <View className="flex-1 bg-dark-100 px-4 pt-10">
-      {/* Title */}
-      <Text className="text-white text-2xl font-semibold mb-4">
-        Device Status
+      <Text className="mb-4 text-2xl font-semibold text-white">
+        {t("device.title")}
       </Text>
 
-      {/* Scan controls */}
-      <View className="flex-row items-center mb-3">
+      <View className="mb-3 flex-row items-center">
         <TouchableOpacity
-          className={`px-4 py-2 rounded-xl ${
+          className={`rounded-xl px-4 py-2 ${
             isScanning || connectedDevice ? "bg-dark-100/50" : "bg-accent"
           }`}
           disabled={isScanning || !!connectedDevice}
           onPress={() => void startScan()}
         >
-          <Text className="text-white font-medium">
-            {isScanning ? "Scanning..." : "Start Scan"}
+          <Text className="font-medium text-white">
+            {isScanning ? t("device.scanning") : t("device.startScan")}
           </Text>
         </TouchableOpacity>
 
         <View className="w-3" />
 
         <TouchableOpacity
-          className={`px-4 py-2 rounded-xl ${
+          className={`rounded-xl px-4 py-2 ${
             isScanning ? "bg-dark-100" : "bg-dark-100/40"
           }`}
           disabled={!isScanning}
           onPress={stopScan}
         >
-          <Text className="text-white font-medium">Stop Scan</Text>
+          <Text className="font-medium text-white">{t("device.stopScan")}</Text>
         </TouchableOpacity>
 
         {isScanning && (
@@ -101,55 +95,46 @@ export default function DeviceScreen() {
         )}
       </View>
 
-      {/* Connected device + battery */}
-      <View className="mb-4 rounded-2xl bg-dark-200 px-4 py-3 border border-dark-100">
-        <Text className="text-light-200 text-sm mb-1">
-          Connected Device
+      <View className="mb-4 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
+        <Text className="mb-1 text-sm text-light-200">
+          {t("device.connectedDevice")}
         </Text>
-        <Text className="text-white text-base font-semibold">
-          {connectedDevice ? getDeviceName(connectedDevice) : "None"}
+        <Text className="text-base font-semibold text-white">
+          {connectedDevice
+            ? getDeviceName(connectedDevice, unnamedDevice)
+            : t("device.none")}
         </Text>
 
         {connectedDevice && (
           <>
-            <Text className="text-light-300 text-xs mt-2">
-              Type:{" "}
-              {isCrashDevice
-                ? "RideSAFE Crash Detection Device"
-                : "Generic BLE Device"}
+            <Text className="mt-2 text-xs text-light-300">
+              {t("device.type")}:{" "}
+              {isCrashDevice ? t("device.crashDevice") : t("device.genericDevice")}
             </Text>
-            <View className="flex-row items-center mt-1">
-              <Text className="text-light-300 text-xs mr-1">Battery:</Text>
-              <Ionicons
-                name={batteryIcon}
-                size={16}
-                color={batteryIconColor}
-              />
-              <Text className="text-light-300 text-xs ml-1">
-                {batteryDisplay}
-              </Text>
+            <View className="mt-1 flex-row items-center">
+              <Text className="mr-1 text-xs text-light-300">{t("device.battery")}:</Text>
+              <Ionicons name={batteryIcon} size={16} color={batteryIconColor} />
+              <Text className="ml-1 text-xs text-light-300">{batteryDisplay}</Text>
             </View>
 
             <TouchableOpacity
-              className="mt-3 self-start bg-red-600/80 px-4 py-2 rounded-xl"
+              className="mt-3 self-start rounded-xl bg-red-600/80 px-4 py-2"
               onPress={handleDisconnect}
             >
-              <Text className="text-white font-medium">Disconnect</Text>
+              <Text className="font-medium text-white">{t("device.disconnect")}</Text>
             </TouchableOpacity>
           </>
         )}
 
         {!connectedDevice && (
-          <Text className="text-light-300 text-xs mt-2">
-            No device connected. Start a scan and tap a device below to
-            connect.
+          <Text className="mt-2 text-xs text-light-300">
+            {t("device.noConnectedDevice")}
           </Text>
         )}
       </View>
 
-      {/* Device list */}
-      <Text className="text-light-100 text-sm mb-1">Nearby Devices</Text>
-      <View className="flex-1 rounded-2xl bg-dark-200 border border-dark-100">
+      <Text className="mb-1 text-sm text-light-100">{t("device.nearbyDevices")}</Text>
+      <View className="flex-1 rounded-2xl border border-dark-100 bg-dark-200">
         <FlatList
           data={deviceList}
           keyExtractor={(item) => item.id}
@@ -158,19 +143,17 @@ export default function DeviceScreen() {
             const isConnected = connectedDevice?.id === item.id;
             return (
               <TouchableOpacity
-                className={`px-4 py-3 border-b border-dark-100 flex-row items-center justify-between ${
+                className={`flex-row items-center justify-between border-b border-dark-100 px-4 py-3 ${
                   isConnected ? "bg-accent/20" : ""
                 }`}
                 disabled={!!connectedDevice && !isConnected}
                 onPress={() => handleConnect(item)}
               >
                 <View>
-                  <Text className="text-white font-medium">
-                    {getDeviceName(item)}
+                  <Text className="font-medium text-white">
+                    {getDeviceName(item, unnamedDevice)}
                   </Text>
-                  <Text className="text-light-300 text-xs mt-1">
-                    {item.id}
-                  </Text>
+                  <Text className="mt-1 text-xs text-light-300">{item.id}</Text>
                 </View>
                 <View className="items-end">
                   <Text
@@ -179,10 +162,10 @@ export default function DeviceScreen() {
                     }`}
                   >
                     {isConnected
-                      ? "Connected"
+                      ? t("device.connected")
                       : connectedDevice
-                      ? "Unavailable"
-                      : "Tap to connect"}
+                      ? t("device.unavailable")
+                      : t("device.tapToConnect")}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -190,10 +173,8 @@ export default function DeviceScreen() {
           }}
           ListEmptyComponent={
             <View className="flex-1 items-center justify-center py-6">
-              <Text className="text-light-300 text-sm text-center px-6">
-                {isScanning
-                  ? "Scanning... move your helmet/device near the phone."
-                  : "No devices found yet. Tap “Start Scan” to search."}
+              <Text className="px-6 text-center text-sm text-light-300">
+                {isScanning ? t("device.scanningHint") : t("device.noDevices")}
               </Text>
             </View>
           }

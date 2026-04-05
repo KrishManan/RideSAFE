@@ -1,9 +1,11 @@
 import React from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 
+import { useUiLanguage } from "../lib/uiLanguage";
 import { useCrash } from "../providers/CrashProvider";
 
 export default function DebugScreen() {
+  const { uiLanguage, setUiLanguage, t } = useUiLanguage();
   const {
     logLines,
     connectedDevice,
@@ -16,54 +18,79 @@ export default function DebugScreen() {
   } = useCrash();
 
   const deviceStatus = (() => {
-    if (!connectedDevice) return "No device connected.";
+    if (!connectedDevice) return t("debug.noDevice");
     if (!isCrashDevice) {
-      return `Connected to ${connectedDevice.name ?? "device"} (not a RideSAFE crash device).`;
+      return t("debug.notCrashDevice", {
+        name: connectedDevice.name ?? "device",
+      });
     }
-    return `Connected to ${connectedDevice.name ?? "RideSAFE crash device"}.`;
+    return t("debug.connected", {
+      name: connectedDevice.name ?? "RideSAFE crash device",
+    });
   })();
 
   return (
     <View className="flex-1 bg-dark-100 px-4 pt-10">
       <View className="mb-4">
-        <Text className="text-2xl font-semibold text-white">Debug Console</Text>
-        <Text className="mt-1 text-sm text-light-300">
-          Internal logs from the RideSAFE crash engine and pilot-mode storage
-          flow.
+        <Text className="text-2xl font-semibold text-white">{t("debug.title")}</Text>
+        <Text className="mt-1 text-sm text-light-300">{t("debug.subtitle")}</Text>
+      </View>
+
+      <View className="mb-4 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
+        <Text className="mb-2 text-xs uppercase tracking-wide text-light-300">
+          {t("debug.language")}
         </Text>
+        <Text className="mb-3 text-sm text-light-300">
+          {t("debug.languageHelp")}
+        </Text>
+        <View className="flex-row gap-3">
+          <Pressable
+            className={`rounded-full px-4 py-2 ${
+              uiLanguage === "en" ? "bg-accent" : "bg-dark-100"
+            }`}
+            onPress={() => void setUiLanguage("en")}
+          >
+            <Text className="font-medium text-white">{t("debug.english")}</Text>
+          </Pressable>
+          <Pressable
+            className={`rounded-full px-4 py-2 ${
+              uiLanguage === "zh" ? "bg-accent" : "bg-dark-100"
+            }`}
+            onPress={() => void setUiLanguage("zh")}
+          >
+            <Text className="font-medium text-white">{t("debug.chinese")}</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View className="mb-4 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
         <Text className="mb-1 text-xs uppercase tracking-wide text-light-300">
-          Status
+          {t("debug.status")}
         </Text>
         <Text className="mb-1 text-sm text-white">{deviceStatus}</Text>
         <Text className="text-xs text-light-300">
-          Scanning: {isScanning ? "Yes" : "No"} · Known devices:{" "}
-          {Object.keys(devices).length}
+          {t("debug.scanning")}: {isScanning ? t("debug.yes") : t("debug.no")} ·{" "}
+          {t("debug.knownDevices")}: {Object.keys(devices).length}
         </Text>
         <Text className="mt-2 text-xs text-light-300">
-          Mode: {pilotModeEnabled ? "Pilot" : "Standard"}
+          {t("debug.mode")}: {pilotModeEnabled ? t("debug.pilot") : t("debug.standard")}
         </Text>
         <Text className="text-xs text-light-300">
-          Active shift: {activeShift?.shiftId ?? "None"}
+          {t("debug.activeShift")}: {activeShift?.shiftId ?? t("debug.none")}
         </Text>
         <Text className="text-xs text-light-300">
-          Stored shift summaries: {completedShiftSummaries.length}
+          {t("debug.storedSummaries")}: {completedShiftSummaries.length}
         </Text>
       </View>
 
       <Text className="mb-2 text-xs text-light-200">
-        Logs (newest first) — total {logLines.length}
+        {t("debug.logs", { count: logLines.length })}
       </Text>
 
       <View className="flex-1 rounded-2xl border border-dark-100 bg-black">
         <ScrollView className="p-3">
           {logLines.length === 0 ? (
-            <Text className="text-xs text-light-300">
-              No logs yet. Interact with the app to see BLE, crash, and pilot-mode
-              storage activity here.
-            </Text>
+            <Text className="text-xs text-light-300">{t("debug.noLogs")}</Text>
           ) : (
             logLines.map((line, idx) => (
               <Text
@@ -79,8 +106,7 @@ export default function DebugScreen() {
 
       <View className="mt-2">
         <Text className="text-[10px] leading-4 text-light-300">
-          Note: Logs are still kept only in memory, but pilot shift data is saved
-          in AsyncStorage as it changes.
+          {t("debug.note")}
         </Text>
       </View>
     </View>

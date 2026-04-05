@@ -1,41 +1,56 @@
 import React from "react";
 import { Pressable, Text, View } from "react-native";
 
+import { useUiLanguage } from "../lib/uiLanguage";
 import { EventLabel, NoCrashSubtype } from "../types/pilot";
-
-const topLevelOptions: {
-  key: "crash" | "no_crash" | "unsure";
-  label: string;
-}[] = [
-  { key: "crash", label: "Crash" },
-  { key: "no_crash", label: "No Crash" },
-  { key: "unsure", label: "Unsure" },
-];
-
-const subtypeOptions: { key: NoCrashSubtype; label: string }[] = [
-  { key: "hard_brake", label: "Hard Brake" },
-  { key: "pothole_bump", label: "Pothole / Bump" },
-  { key: "curb_hit", label: "Curb Hit" },
-  { key: "regular_riding_activity", label: "Regular Riding Activity" },
-  { key: "helmet_handling", label: "Handling the Helmet" },
-  { key: "unknown", label: "Unknown" },
-];
 
 type Props = {
   value: EventLabel | null;
   onChange: (value: EventLabel | null) => void;
 };
 
-function isTopLevelSelected(value: EventLabel | null, key: "crash" | "no_crash" | "unsure") {
+function useTopLevelOptions(t: (key: string) => string) {
+  return [
+    { key: "crash" as const, label: t("label.crash") },
+    { key: "no_crash" as const, label: t("label.noCrash") },
+    { key: "unsure" as const, label: t("label.unsure") },
+  ];
+}
+
+function useSubtypeOptions(t: (key: string) => string) {
+  return [
+    { key: "hard_brake" as NoCrashSubtype, label: t("label.hardBrake") },
+    { key: "pothole_bump" as NoCrashSubtype, label: t("label.potholeBump") },
+    { key: "curb_hit" as NoCrashSubtype, label: t("label.curbHit") },
+    {
+      key: "regular_riding_activity" as NoCrashSubtype,
+      label: t("label.regularRiding"),
+    },
+    {
+      key: "helmet_handling" as NoCrashSubtype,
+      label: t("label.helmetHandling"),
+    },
+    { key: "unknown" as NoCrashSubtype, label: t("label.unknown") },
+  ];
+}
+
+function isTopLevelSelected(
+  value: EventLabel | null,
+  key: "crash" | "no_crash" | "unsure"
+) {
   if (!value) return false;
   return value.kind === key;
 }
 
 export function PilotLabelPicker({ value, onChange }: Props) {
+  const { t } = useUiLanguage();
+  const topLevelOptions = useTopLevelOptions(t);
+  const subtypeOptions = useSubtypeOptions(t);
+
   return (
     <View className="mt-3">
       <Text className="mb-2 text-xs font-semibold uppercase tracking-wide text-light-300">
-        Label
+        {t("label.title")}
       </Text>
 
       <View className="flex-row flex-wrap gap-2">
@@ -73,14 +88,16 @@ export function PilotLabelPicker({ value, onChange }: Props) {
           className="rounded-full border border-dark-100 bg-dark-100/40 px-3 py-2"
           onPress={() => onChange(null)}
         >
-          <Text className="text-sm font-medium text-light-300">Clear</Text>
+          <Text className="text-sm font-medium text-light-300">
+            {t("label.clear")}
+          </Text>
         </Pressable>
       </View>
 
       {value?.kind === "no_crash" && (
         <View className="mt-3">
           <Text className="mb-2 text-xs font-semibold uppercase tracking-wide text-light-300">
-            No-Crash Type
+            {t("label.noCrashType")}
           </Text>
 
           <View className="flex-row flex-wrap gap-2">
