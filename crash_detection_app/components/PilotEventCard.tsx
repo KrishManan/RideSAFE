@@ -1,7 +1,9 @@
 import React from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 
+import { AppText } from "./ui/AppText";
 import { useUiLanguage } from "../lib/uiLanguage";
+import { uiTokens } from "../lib/uiTokens";
 import { CandidateEvent, EventLabel } from "../types/pilot";
 import { PilotLabelPicker } from "./PilotLabelPicker";
 
@@ -49,78 +51,107 @@ export function PilotEventCard({ event, onChangeLabel }: Props) {
 
   return (
     <View
-      className={`mb-4 rounded-2xl border p-4 ${
+      className={`mb-4 border ${
         event.label ? "border-dark-100 bg-dark-200" : "border-amber-400 bg-amber-500/10"
       }`}
+      style={{
+        borderRadius: uiTokens.radius.card,
+        padding: uiTokens.spacing.cardPadding,
+      }}
     >
       <View className="mb-2 flex-row items-start justify-between">
         <View className="flex-1 pr-3">
-          <Text className="text-xs font-semibold uppercase tracking-wide text-light-300">
+          <AppText variant="metaLabel" className="text-light-300">
             {t("event.candidate")}
-          </Text>
-          <Text className="text-sm font-semibold text-white">
+          </AppText>
+          <AppText variant="bodyStrong" className="text-white">
             {new Date(event.receivedAt).toLocaleString()}
-          </Text>
-          <Text className="mt-1 text-xs text-light-300">
+          </AppText>
+          <AppText variant="caption" className="mt-1 text-light-300">
             {formatLabel(event.label, t)}
-          </Text>
+          </AppText>
         </View>
 
         {event.duplicateSuspected && (
-          <View className="rounded-full bg-red-500/15 px-2 py-1">
-            <Text className="text-[11px] font-semibold uppercase tracking-wide text-red-300">
+          <View
+            className="bg-red-500/15"
+            style={{
+              borderRadius: uiTokens.radius.pill,
+              paddingHorizontal: uiTokens.spacing.chipHorizontal,
+              paddingVertical: uiTokens.spacing.chipVertical,
+            }}
+          >
+            <AppText variant="chip" className="text-red-300">
               {t("event.duplicate")}
-            </Text>
+            </AppText>
           </View>
         )}
       </View>
 
-      <View className="mb-3 rounded-xl bg-black/20 p-3">
-        <Text className="text-xs text-light-300">{t("event.captured")}</Text>
-        <Text className="text-sm font-semibold text-white">
+      <View
+        className="mb-3 bg-black/20"
+        style={{
+          borderRadius: uiTokens.radius.innerCard,
+          padding: uiTokens.spacing.innerCardPadding,
+        }}
+      >
+        <AppText variant="caption" className="text-light-300">
+          {t("event.captured")}
+        </AppText>
+        <AppText variant="bodyStrong" className="text-white">
           {new Date(event.receivedAt).toLocaleString()}
-        </Text>
-        <Text className="mt-2 text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="mt-2 text-light-300">
           {t("event.maxAcceleration")}
-        </Text>
-        <Text className="text-lg font-semibold text-emerald-300">{maxGText}</Text>
-        <Text className="mt-2 text-xs text-light-300">
+        </AppText>
+        <AppText variant="sectionTitle" className="text-emerald-300">
+          {maxGText}
+        </AppText>
+        <AppText variant="caption" className="mt-2 text-light-300">
           {t("event.firmwareCapture")}
-        </Text>
-        <Text className="text-sm text-light-100">{uptimeText}</Text>
+        </AppText>
+        <AppText variant="body" className="text-light-100">
+          {uptimeText}
+        </AppText>
       </View>
 
-      <View className="mt-3 rounded-xl bg-black/20 p-3">
-        <Text className="mb-2 text-xs font-semibold uppercase tracking-wide text-light-300">
+      <View
+        className="mt-3 bg-black/20"
+        style={{
+          borderRadius: uiTokens.radius.innerCard,
+          padding: uiTokens.spacing.innerCardPadding,
+        }}
+      >
+        <AppText variant="metaLabel" className="mb-2 text-light-300">
           {t("event.data")}
-        </Text>
-        <Text className="text-xs text-light-200">
+        </AppText>
+        <AppText variant="caption" className="text-light-200">
           {t("event.reason")}: {parsed.reason ?? t("event.unavailable")}
-        </Text>
-        <Text className="text-xs text-light-200">
+        </AppText>
+        <AppText variant="caption" className="text-light-200">
           {t("event.triggerAccel")}:{" "}
           {event.triggerAccelG != null ? event.triggerAccelG.toFixed(2) : t("event.unavailable")}
-        </Text>
-        <Text className="text-xs text-light-200">
+        </AppText>
+        <AppText variant="caption" className="text-light-200">
           {t("event.triggerGyro")}:{" "}
           {event.triggerGyroDps != null ? event.triggerGyroDps.toFixed(1) : t("event.unavailable")}
-        </Text>
-        <Text className="text-xs text-light-200">
+        </AppText>
+        <AppText variant="caption" className="text-light-200">
           P(C): {parsed.pCrash != null ? parsed.pCrash.toFixed(4) : t("event.unavailable")}
-        </Text>
-        <Text className="text-xs text-light-200">
+        </AppText>
+        <AppText variant="caption" className="text-light-200">
           P(NC): {parsed.pNonCrash != null ? parsed.pNonCrash.toFixed(4) : t("event.unavailable")}
-        </Text>
+        </AppText>
       </View>
 
       <View className="mt-3">
-        <Text className="text-xs text-light-300">
+        <AppText variant="caption" className="text-light-300">
           {t("event.device")}: {event.deviceName ?? event.deviceId ?? t("event.unavailable")}
-        </Text>
-        <Text className="text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="text-light-300">
           {t("event.firmware")}: {event.firmwareVersion ?? t("event.unavailable")}
-        </Text>
-        <Text className="text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="text-light-300">
           {t("event.imuWindow")}:{" "}
           {event.imuWindowComplete && event.imuWindowSamples && event.imuWindowFeatures
             ? t("event.imuSaved", {
@@ -128,16 +159,18 @@ export function PilotEventCard({ event, onChangeLabel }: Props) {
                 features: event.imuWindowFeatures,
               })
             : t("event.pending")}
-        </Text>
-        <Text className="text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="text-light-300">
           {t("event.batterySnapshot")}:{" "}
           {event.batteryPercentSnapshot != null
             ? `${event.batteryPercentSnapshot}%${
                 event.batteryChargingSnapshot ? ` ${t("event.charging")}` : ""
               }`
             : t("event.unavailable")}
-        </Text>
-        <Text className="mt-2 text-[11px] text-light-400">{event.rawPayload}</Text>
+        </AppText>
+        <AppText variant="mono" className="mt-2 text-light-400">
+          {event.rawPayload}
+        </AppText>
       </View>
 
       <PilotLabelPicker value={event.label} onChange={onChangeLabel} />

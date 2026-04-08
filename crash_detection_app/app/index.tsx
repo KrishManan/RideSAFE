@@ -2,8 +2,11 @@ import { Ionicons } from "@expo/vector-icons";
 import notifee, { EventType } from "@notifee/react-native";
 import { useRouter } from "expo-router";
 import React from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import { AppText } from "../components/ui/AppText";
+import { ScrollScreen } from "../components/ui/Screen";
+import { uiTokens } from "../lib/uiTokens";
 import { useUiLanguage } from "../lib/uiLanguage";
 import { crashActionFromNotification } from "../providers/crashActionBridge";
 import { useCrash } from "../providers/CrashProvider";
@@ -56,10 +59,10 @@ export default function HomeScreen() {
     batteryPercent == null
       ? ("battery-dead" as const)
       : batteryPercent >= 80
-      ? ("battery-full" as const)
-      : batteryPercent >= 40
-      ? ("battery-half" as const)
-      : ("battery-dead" as const);
+        ? ("battery-full" as const)
+        : batteryPercent >= 40
+          ? ("battery-half" as const)
+          : ("battery-dead" as const);
   const batteryIcon =
     isBatteryCharging ? ("battery-charging" as const) : batteryIconName;
   const batteryIconColor = isBatteryCharging ? "#22c55e" : "#e5e7eb";
@@ -93,59 +96,79 @@ export default function HomeScreen() {
   };
 
   return (
-    <ScrollView className="flex-1 bg-dark-100 px-4 pt-12">
+    <ScrollScreen>
       <View className="mb-6">
-        <Text className="text-center text-2xl font-semibold text-white">
+        <AppText variant="screenTitle" className="text-center text-white">
           {t("home.title")}
-        </Text>
-        <Text className="mt-1 text-center text-xs text-white">
+        </AppText>
+        <AppText variant="caption" className="mt-2 text-center text-white">
           {pilotModeEnabled ? t("home.subtitle.pilot") : t("home.subtitle.standard")}
-        </Text>
+        </AppText>
       </View>
 
       {pilotModeEnabled && (
-        <View className="mb-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-          <Text className="text-base font-semibold text-white">
+        <View
+          className="mb-4 border border-emerald-500/30 bg-emerald-500/10"
+          style={{
+            borderRadius: uiTokens.radius.card,
+            padding: uiTokens.spacing.cardPadding,
+          }}
+        >
+          <AppText variant="sectionTitle" className="text-white">
             {t("home.pilotMode")}
-          </Text>
-          <Text className="mt-2 text-sm text-light-200">
+          </AppText>
+          <AppText variant="body" className="mt-2 text-light-200">
             {t("home.pilotDescription")}
-          </Text>
-          <Text className="mt-3 text-sm text-light-100">
+          </AppText>
+          <AppText variant="body" className="mt-3 text-light-100">
             {t("home.shift")}:{" "}
             {activeShift ? t("home.shift.active") : t("home.shift.notStarted")}
-          </Text>
-          <Text className="text-sm text-light-100">
+          </AppText>
+          <AppText variant="body" className="text-light-100">
             {t("home.unlabeledEvents")}: {activeShift ? unlabeledEventCount : 0}
-          </Text>
+          </AppText>
 
           <View className="mt-4 flex-row flex-wrap gap-3">
             <Pressable
-              className={`rounded-full px-4 py-3 ${
-                activeShift || !deviceConnected ? "bg-dark-100/60" : "bg-accent"
-              }`}
+              className={`justify-center ${activeShift || !deviceConnected ? "bg-dark-100/60" : "bg-accent"}`}
+              style={{
+                minHeight: uiTokens.controlMinHeight,
+                paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+                paddingVertical: uiTokens.spacing.buttonVertical,
+                borderRadius: uiTokens.radius.pill,
+              }}
               disabled={!!activeShift || !deviceConnected}
               onPress={() => void handleStartShift()}
             >
-              <Text className="text-sm font-semibold text-white">
+              <AppText variant="button" className="text-center text-white">
                 {t("home.startShift")}
-              </Text>
+              </AppText>
             </Pressable>
 
             <Pressable
-              className={`rounded-full px-4 py-3 ${
-                activeShift ? "bg-red-600/90" : "bg-dark-100/60"
-              }`}
+              className={`justify-center ${activeShift ? "bg-red-600/90" : "bg-dark-100/60"}`}
+              style={{
+                minHeight: uiTokens.controlMinHeight,
+                paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+                paddingVertical: uiTokens.spacing.buttonVertical,
+                borderRadius: uiTokens.radius.pill,
+              }}
               disabled={!activeShift}
               onPress={() => void handleEndShift()}
             >
-              <Text className="text-sm font-semibold text-white">
+              <AppText variant="button" className="text-center text-white">
                 {t("home.endShift")}
-              </Text>
+              </AppText>
             </Pressable>
 
             <Pressable
-              className="rounded-full border border-accent px-4 py-3"
+              className="justify-center border border-accent"
+              style={{
+                minHeight: uiTokens.controlMinHeight,
+                paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+                paddingVertical: uiTokens.spacing.buttonVertical,
+                borderRadius: uiTokens.radius.pill,
+              }}
               onPress={() =>
                 activeShift
                   ? router.push({
@@ -155,53 +178,63 @@ export default function HomeScreen() {
                   : router.push("./pilot-shifts")
               }
             >
-              <Text className="text-sm font-semibold text-white">
+              <AppText variant="button" className="text-center text-white">
                 {activeShift ? t("home.reviewActiveShift") : t("home.shiftHistory")}
-              </Text>
+              </AppText>
             </Pressable>
           </View>
 
           {!deviceConnected && (
-            <Text className="mt-3 text-xs text-amber-200">
+            <AppText variant="caption" className="mt-3 text-amber-200">
               {t("home.connectDeviceBeforeShift")}
-            </Text>
+            </AppText>
           )}
 
           {activeShift && (
-            <View className="mt-4 rounded-2xl border border-dark-100 bg-dark-200/60 p-4">
-              <Text className="text-sm font-semibold text-white">
+            <View
+              className="mt-4 border border-dark-100 bg-dark-200/60"
+              style={{
+                borderRadius: uiTokens.radius.card,
+                padding: uiTokens.spacing.cardPadding,
+              }}
+            >
+              <AppText variant="sectionTitle" className="text-white">
                 {t("home.recentCandidateEvents")}
-              </Text>
+              </AppText>
               {recentCandidateEvents.length === 0 ? (
-                <Text className="mt-2 text-sm text-light-300">
+                <AppText variant="body" className="mt-2 text-light-300">
                   {t("home.noCandidateEvents")}
-                </Text>
+                </AppText>
               ) : (
                 recentCandidateEvents.map((event) => (
                   <View
                     key={event.eventId}
-                    className="mt-3 rounded-xl border border-dark-100 bg-black/20 p-3"
+                    className="mt-3 border border-dark-100 bg-black/20"
+                    style={{
+                      borderRadius: uiTokens.radius.innerCard,
+                      padding: uiTokens.spacing.innerCardPadding,
+                    }}
                   >
-                    <Text className="text-sm font-semibold text-white">
+                    <AppText variant="bodyStrong" className="text-white">
                       {new Date(event.receivedAt).toLocaleString()}
-                    </Text>
-                    <Text className="mt-1 text-sm text-emerald-300">
+                    </AppText>
+                    <AppText variant="body" className="mt-1 text-emerald-300">
                       {t("home.maxAcceleration")}:{" "}
                       {event.parsedTriggerInfo.maxG != null
                         ? `${event.parsedTriggerInfo.maxG.toFixed(2)} g`
                         : t("home.unavailable")}
-                    </Text>
-                    <Text className="mt-1 text-xs text-light-300">
+                    </AppText>
+                    <AppText variant="caption" className="mt-1 text-light-300">
                       {event.label
                         ? event.label.kind === "no_crash"
                           ? t("event.label.noCrash", {
                               subtype: formatNoCrashSubtype(event.label.subtype, t),
                             })
                           : event.label.kind === "crash"
-                          ? t("event.label.crash")
-                          : t("event.label.unsure")
+                            ? t("event.label.crash")
+                            : t("event.label.unsure")
                         : t("event.label.unlabeled")}
-                    </Text>
+                    </AppText>
                   </View>
                 ))
               )}
@@ -210,111 +243,160 @@ export default function HomeScreen() {
         </View>
       )}
 
-      <View className="mb-4 rounded-2xl border border-slate-800 bg-dark-200 p-4">
+      <View
+        className="mb-4 border border-slate-800 bg-dark-200"
+        style={{
+          borderRadius: uiTokens.radius.card,
+          padding: uiTokens.spacing.cardPadding,
+        }}
+      >
         <View className="mb-2 flex-row items-center justify-between">
-          <Text className="text-base font-semibold text-white">
+          <AppText variant="sectionTitle" className="text-white">
             {t("home.deviceStatus")}
-          </Text>
+          </AppText>
           <View
-            className={`rounded-full px-2 py-1 ${
-              deviceConnected ? "bg-emerald-500/10" : "bg-red-500/10"
-            }`}
+            className={`${deviceConnected ? "bg-emerald-500/10" : "bg-red-500/10"}`}
+            style={{
+              borderRadius: uiTokens.radius.pill,
+              paddingHorizontal: uiTokens.spacing.chipHorizontal,
+              paddingVertical: uiTokens.spacing.chipVertical,
+            }}
           >
-            <Text
-              className={`text-xs font-medium ${
-                deviceConnected ? "text-emerald-400" : "text-red-400"
-              }`}
+            <AppText
+              variant="chip"
+              className={deviceConnected ? "text-emerald-400" : "text-red-400"}
             >
               {deviceConnected ? t("home.connected") : t("home.notConnected")}
-            </Text>
+            </AppText>
           </View>
         </View>
 
-        <Text className="mb-1 text-sm text-white">
+        <AppText variant="body" className="mb-1 text-white">
           {deviceConnected
             ? t("home.connectedTo", {
                 name: connectedDevice?.name ?? t("home.ridesafeDevice"),
               })
             : t("home.noDevice")}
-        </Text>
+        </AppText>
 
         <View className="mb-3 flex-row items-center">
-          <Text className="mr-1 text-sm text-white">{t("home.battery")}:</Text>
+          <AppText variant="body" className="mr-1 text-white">
+            {t("home.battery")}:
+          </AppText>
           <Ionicons name={batteryIcon} size={18} color={batteryIconColor} />
-          <Text className="ml-1 font-semibold text-white">{batteryDisplay}</Text>
+          <AppText variant="bodyStrong" className="ml-1 text-white">
+            {batteryDisplay}
+          </AppText>
         </View>
 
         <Pressable
-          className="mt-1 self-start rounded-full bg-accent px-4 py-2"
+          className="mt-1 self-start justify-center bg-accent"
+          style={{
+            minHeight: uiTokens.controlMinHeight,
+            paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+            paddingVertical: uiTokens.spacing.buttonVertical,
+            borderRadius: uiTokens.radius.pill,
+          }}
           onPress={() => router.push("./device")}
         >
-          <Text className="text-sm font-semibold text-white">
+          <AppText variant="button" className="text-center text-white">
             {deviceConnected ? t("home.goToDevicePage") : t("home.connect")}
-          </Text>
+          </AppText>
         </Pressable>
       </View>
 
-      <View className="mb-4 rounded-2xl border border-slate-800 bg-dark-200 p-4">
-        <Text className="mb-2 text-base font-semibold text-white">
+      <View
+        className="mb-4 border border-slate-800 bg-dark-200"
+        style={{
+          borderRadius: uiTokens.radius.card,
+          padding: uiTokens.spacing.cardPadding,
+        }}
+      >
+        <AppText variant="sectionTitle" className="mb-2 text-white">
           {t("home.emergencyContact")}
-        </Text>
+        </AppText>
 
         {hasEmergencyNumber ? (
           <>
-            <Text className="mb-1 text-sm text-white">
+            <AppText variant="body" className="mb-1 text-white">
               {t("home.currentEmergencyNumber")}
-            </Text>
-            <Text className="mb-3 text-lg font-semibold text-white">
+            </AppText>
+            <AppText variant="bodyStrong" className="mb-3 text-white">
               {emergencyNumber}
-            </Text>
+            </AppText>
             <Pressable
-              className="self-start rounded-full border border-accent px-4 py-2"
+              className="self-start justify-center border border-accent"
+              style={{
+                minHeight: uiTokens.controlMinHeight,
+                paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+                paddingVertical: uiTokens.spacing.buttonVertical,
+                borderRadius: uiTokens.radius.pill,
+              }}
               onPress={() => router.push("./emergency")}
             >
-              <Text className="text-sm font-semibold text-white">
+              <AppText variant="button" className="text-center text-white">
                 {t("home.editEmergencySettings")}
-              </Text>
+              </AppText>
             </Pressable>
           </>
         ) : (
           <>
-            <Text className="mb-3 text-sm text-white">
+            <AppText variant="body" className="mb-3 text-white">
               {t("home.noEmergencyContact")}
-            </Text>
+            </AppText>
             <Pressable
-              className="self-start rounded-full bg-darkaccent px-4 py-2"
+              className="self-start justify-center bg-darkaccent"
+              style={{
+                minHeight: uiTokens.controlMinHeight,
+                paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+                paddingVertical: uiTokens.spacing.buttonVertical,
+                borderRadius: uiTokens.radius.pill,
+              }}
               onPress={() => router.push("./emergency")}
             >
-              <Text className="text-sm font-semibold text-white">
+              <AppText variant="button" className="text-center text-white">
                 {t("home.openEmergencySettings")}
-              </Text>
+              </AppText>
             </Pressable>
           </>
         )}
       </View>
 
-      <View className="mb-6 rounded-2xl border border-slate-800 bg-dark-200 p-4">
-        <Text className="mb-2 text-base font-semibold text-white">
+      <View
+        className="mb-6 border border-slate-800 bg-dark-200"
+        style={{
+          borderRadius: uiTokens.radius.card,
+          padding: uiTokens.spacing.cardPadding,
+        }}
+      >
+        <AppText variant="sectionTitle" className="mb-2 text-white">
           {t("home.liveAccelerationData")}
-        </Text>
-        <Text className="mb-3 text-xs text-white">
+        </AppText>
+        <AppText variant="caption" className="mb-3 text-white">
           {t("home.liveAccelerationSubtitle")}
-        </Text>
+        </AppText>
 
-        <View className="rounded-xl border border-slate-800 bg-dark-200 px-3 py-2">
+        <View
+          className="border border-slate-800 bg-dark-200"
+          style={{
+            borderRadius: uiTokens.radius.innerCard,
+            paddingHorizontal: uiTokens.spacing.innerCardPadding,
+            paddingVertical: 12,
+          }}
+        >
           {deviceConnected && latestStateValue ? (
-            <Text className="text-center text-lg font-semibold text-emerald-300">
+            <AppText variant="screenTitle" className="text-center text-emerald-300">
               {latestStateValue}
-            </Text>
+            </AppText>
           ) : (
             <View className="items-center justify-center">
-              <Text className="text-center text-sm text-white">
+              <AppText variant="body" className="text-center text-white">
                 {t("home.noLiveData")}
-              </Text>
+              </AppText>
             </View>
           )}
         </View>
       </View>
-    </ScrollView>
+    </ScrollScreen>
   );
 }

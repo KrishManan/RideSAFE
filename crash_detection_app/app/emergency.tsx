@@ -1,13 +1,14 @@
 import React from "react";
 import {
   Platform,
-  ScrollView,
   Switch,
-  Text,
   TextInput,
   View,
 } from "react-native";
 
+import { AppText } from "../components/ui/AppText";
+import { ScrollScreen } from "../components/ui/Screen";
+import { uiTokens } from "../lib/uiTokens";
 import { useUiLanguage } from "../lib/uiLanguage";
 import { useCrash } from "../providers/CrashProvider";
 
@@ -38,25 +39,28 @@ export default function EmergencyScreen() {
   })();
 
   return (
-    <ScrollView className="flex-1 bg-dark-100 px-4 pt-10">
+    <ScrollScreen>
       <View className="mb-6">
-        <Text className="text-2xl font-semibold text-white">
+        <AppText variant="screenTitle" className="text-white">
           {t("emergency.title")}
-        </Text>
-        <Text className="mt-2 text-sm text-light-300">
+        </AppText>
+        <AppText variant="body" className="mt-2 text-light-300">
           {t("emergency.subtitle")}
-        </Text>
+        </AppText>
       </View>
 
-      <View className="mb-6 rounded-2xl border border-dark-100 bg-dark-200 p-4">
+      <View
+        className="mb-6 rounded-2xl border border-dark-100 bg-dark-200"
+        style={{ padding: uiTokens.cardPadding }}
+      >
         <View className="flex-row items-center justify-between">
           <View className="flex-1 pr-4">
-            <Text className="text-base font-semibold text-white">
+            <AppText variant="sectionTitle" className="text-white">
               {t("emergency.pilotMode")}
-            </Text>
-            <Text className="mt-1 text-sm text-light-300">
+            </AppText>
+            <AppText variant="body" className="mt-1 text-light-300">
               {t("emergency.pilotDescription")}
-            </Text>
+            </AppText>
           </View>
 
           <Switch
@@ -68,34 +72,39 @@ export default function EmergencyScreen() {
           />
         </View>
 
-        <Text className="mt-3 text-sm text-light-100">
+        <AppText variant="body" className="mt-3 text-light-100">
           {t("emergency.currentMode", {
             mode: pilotModeEnabled
               ? t("emergency.mode.pilot")
               : t("emergency.mode.standard"),
           })}
-        </Text>
+        </AppText>
 
         {pilotModeEnabled && (
           <View className="mt-3 rounded-xl bg-emerald-500/10 p-3">
-            <Text className="text-sm text-emerald-200">
+            <AppText variant="body" className="text-emerald-200">
               {t("emergency.pilotActive")}
-            </Text>
+            </AppText>
           </View>
         )}
 
         {activeShift && (
-          <Text className="mt-3 text-xs text-amber-200">
+          <AppText variant="caption" className="mt-3 text-amber-200">
             {t("emergency.pilotLocked")}
-          </Text>
+          </AppText>
         )}
       </View>
 
-      <View className="mb-6 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
-        <Text className="mb-1 text-xs uppercase tracking-wide text-light-300">
+      <View
+        className="mb-6 rounded-2xl border border-dark-100 bg-dark-200"
+        style={{ paddingHorizontal: uiTokens.cardPadding, paddingVertical: 14 }}
+      >
+        <AppText variant="meta" className="mb-1 text-light-300">
           {t("emergency.deviceStatus")}
-        </Text>
-        <Text className="text-sm text-white">{deviceStatusText}</Text>
+        </AppText>
+        <AppText variant="body" className="text-white">
+          {deviceStatusText}
+        </AppText>
       </View>
 
       <View
@@ -103,15 +112,16 @@ export default function EmergencyScreen() {
           pilotModeEnabled ? "opacity-60" : "opacity-100"
         }`}
       >
-        <Text className="mb-2 text-base font-medium text-white">
+        <AppText variant="sectionTitle" className="mb-2 text-white">
           {t("emergency.phoneTitle")}
-        </Text>
-        <Text className="mb-2 text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="mb-2 text-light-300">
           {t("emergency.phoneHelp")}
-        </Text>
+        </AppText>
 
         <TextInput
-          className="rounded-xl border border-dark-100 bg-dark-200 px-3 py-2 text-white"
+          className="rounded-xl border border-dark-100 bg-dark-200 px-4 text-white"
+          style={{ minHeight: uiTokens.controlMinHeight }}
           placeholder={t("emergency.phonePlaceholder")}
           placeholderTextColor="#9CA4AB"
           keyboardType="phone-pad"
@@ -119,9 +129,9 @@ export default function EmergencyScreen() {
           onChangeText={setEmergencyNumber}
         />
 
-        <Text className="mt-1 text-xs text-light-300">
+        <AppText variant="caption" className="mt-1 text-light-300">
           {t("emergency.phoneCountryCode")}
-        </Text>
+        </AppText>
       </View>
 
       <View
@@ -129,15 +139,16 @@ export default function EmergencyScreen() {
           pilotModeEnabled ? "opacity-60" : "opacity-100"
         }`}
       >
-        <Text className="mb-2 text-base font-medium text-white">
+        <AppText variant="sectionTitle" className="mb-2 text-white">
           {t("emergency.smsTitle")}
-        </Text>
-        <Text className="mb-2 text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="mb-2 text-light-300">
           {t("emergency.smsHelp")}
-        </Text>
+        </AppText>
 
         <TextInput
-          className="min-h-[120px] rounded-xl border border-dark-100 bg-dark-200 px-3 py-2 text-white"
+          className="rounded-xl border border-dark-100 bg-dark-200 px-4 py-3 text-white"
+          style={{ minHeight: 128 }}
           placeholder={t("emergency.smsPlaceholder")}
           placeholderTextColor="#9CA4AB"
           value={emergencyMessage}
@@ -146,21 +157,21 @@ export default function EmergencyScreen() {
           textAlignVertical="top"
         />
 
-        <Text className="mt-1 text-xs text-light-300">
+        <AppText variant="caption" className="mt-1 text-light-300">
           {t("emergency.smsLength", { count: emergencyMessage.length })}
-        </Text>
+        </AppText>
       </View>
 
       <View className="mb-10">
-        <Text className="text-[11px] leading-4 text-light-300">
+        <AppText variant="caption" className="text-light-300">
           {t("emergency.footer")}
-        </Text>
+        </AppText>
         {Platform.OS === "android" && (
-          <Text className="mt-1 text-[11px] leading-4 text-light-300">
+          <AppText variant="caption" className="mt-1 text-light-300">
             {t("emergency.footerAndroid")}
-          </Text>
+          </AppText>
         )}
       </View>
-    </ScrollView>
+    </ScrollScreen>
   );
 }

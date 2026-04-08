@@ -2,13 +2,16 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import React from "react";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+
 import '../global.css';
+import { getTabLabelStyle, uiTokens } from "../lib/uiTokens";
 import { UILanguageProvider, useUiLanguage } from "../lib/uiLanguage";
 import { CrashProvider } from "../providers/CrashProvider";
 import "../providers/crashNotifeeRuntime";
 
 function RootTabs() {
-  const { t } = useUiLanguage();
+  const { t, uiLanguage } = useUiLanguage();
 
   return (
     <Tabs
@@ -16,9 +19,17 @@ function RootTabs() {
         headerShown: false,
         tabBarActiveTintColor: "#a283f1ff", // primary-500
         tabBarInactiveTintColor: "#9CA3AF", // gray-400-ish
+        tabBarLabelStyle: getTabLabelStyle(uiLanguage),
+        tabBarItemStyle: {
+          paddingTop: 6,
+          paddingBottom: 4,
+        },
         tabBarStyle: {
           backgroundColor: "#020617", // bg-background
           borderTopColor: "#1f2937", // dark border
+          minHeight: uiTokens.tabBarMinHeight,
+          height: uiTokens.tabBarMinHeight + 8,
+          paddingTop: 4,
         },
       }}
     >
@@ -76,10 +87,12 @@ function RootTabs() {
 
 export default function RootLayout() {
   return (
-    <UILanguageProvider>
-      <CrashProvider>
-        <RootTabs />
-      </CrashProvider>
-    </UILanguageProvider>
+    <SafeAreaProvider>
+      <UILanguageProvider>
+        <CrashProvider>
+          <RootTabs />
+        </CrashProvider>
+      </UILanguageProvider>
+    </SafeAreaProvider>
   );
 }

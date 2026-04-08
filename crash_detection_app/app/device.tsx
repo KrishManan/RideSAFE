@@ -3,11 +3,13 @@ import React from "react";
 import {
   ActivityIndicator,
   FlatList,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 
+import { AppText } from "../components/ui/AppText";
+import { Screen } from "../components/ui/Screen";
+import { uiTokens } from "../lib/uiTokens";
 import { useUiLanguage } from "../lib/uiLanguage";
 import { useCrash } from "../providers/CrashProvider";
 
@@ -58,34 +60,38 @@ export default function DeviceScreen() {
   const unnamedDevice = t("device.unnamed");
 
   return (
-    <View className="flex-1 bg-dark-100 px-4 pt-10">
-      <Text className="mb-4 text-2xl font-semibold text-white">
+    <Screen>
+      <AppText variant="screenTitle" className="mb-4 text-white">
         {t("device.title")}
-      </Text>
+      </AppText>
 
       <View className="mb-3 flex-row items-center">
         <TouchableOpacity
-          className={`rounded-xl px-4 py-2 ${
+          className={`justify-center rounded-xl px-4 ${
             isScanning || connectedDevice ? "bg-dark-100/50" : "bg-accent"
           }`}
+          style={{ minHeight: uiTokens.controlMinHeight }}
           disabled={isScanning || !!connectedDevice}
           onPress={() => void startScan()}
         >
-          <Text className="font-medium text-white">
+          <AppText variant="button" className="text-white">
             {isScanning ? t("device.scanning") : t("device.startScan")}
-          </Text>
+          </AppText>
         </TouchableOpacity>
 
         <View className="w-3" />
 
         <TouchableOpacity
-          className={`rounded-xl px-4 py-2 ${
+          className={`justify-center rounded-xl px-4 ${
             isScanning ? "bg-dark-100" : "bg-dark-100/40"
           }`}
+          style={{ minHeight: uiTokens.controlMinHeight }}
           disabled={!isScanning}
           onPress={stopScan}
         >
-          <Text className="font-medium text-white">{t("device.stopScan")}</Text>
+          <AppText variant="button" className="text-white">
+            {t("device.stopScan")}
+          </AppText>
         </TouchableOpacity>
 
         {isScanning && (
@@ -95,45 +101,57 @@ export default function DeviceScreen() {
         )}
       </View>
 
-      <View className="mb-4 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
-        <Text className="mb-1 text-sm text-light-200">
+      <View
+        className="mb-4 rounded-2xl border border-dark-100 bg-dark-200"
+        style={{ paddingHorizontal: uiTokens.cardPadding, paddingVertical: 14 }}
+      >
+        <AppText variant="body" className="mb-1 text-light-200">
           {t("device.connectedDevice")}
-        </Text>
-        <Text className="text-base font-semibold text-white">
+        </AppText>
+        <AppText variant="sectionTitle" className="text-white">
           {connectedDevice
             ? getDeviceName(connectedDevice, unnamedDevice)
             : t("device.none")}
-        </Text>
+        </AppText>
 
         {connectedDevice && (
           <>
-            <Text className="mt-2 text-xs text-light-300">
+            <AppText variant="caption" className="mt-2 text-light-300">
               {t("device.type")}:{" "}
               {isCrashDevice ? t("device.crashDevice") : t("device.genericDevice")}
-            </Text>
+            </AppText>
             <View className="mt-1 flex-row items-center">
-              <Text className="mr-1 text-xs text-light-300">{t("device.battery")}:</Text>
+              <AppText variant="caption" className="mr-1 text-light-300">
+                {t("device.battery")}:
+              </AppText>
               <Ionicons name={batteryIcon} size={16} color={batteryIconColor} />
-              <Text className="ml-1 text-xs text-light-300">{batteryDisplay}</Text>
+              <AppText variant="caption" className="ml-1 text-light-300">
+                {batteryDisplay}
+              </AppText>
             </View>
 
             <TouchableOpacity
-              className="mt-3 self-start rounded-xl bg-red-600/80 px-4 py-2"
+              className="mt-3 self-start justify-center rounded-xl bg-red-600/80 px-4"
+              style={{ minHeight: uiTokens.controlMinHeight }}
               onPress={handleDisconnect}
             >
-              <Text className="font-medium text-white">{t("device.disconnect")}</Text>
+              <AppText variant="button" className="text-white">
+                {t("device.disconnect")}
+              </AppText>
             </TouchableOpacity>
           </>
         )}
 
         {!connectedDevice && (
-          <Text className="mt-2 text-xs text-light-300">
+          <AppText variant="caption" className="mt-2 text-light-300">
             {t("device.noConnectedDevice")}
-          </Text>
+          </AppText>
         )}
       </View>
 
-      <Text className="mb-1 text-sm text-light-100">{t("device.nearbyDevices")}</Text>
+      <AppText variant="bodyStrong" className="mb-2 text-light-100">
+        {t("device.nearbyDevices")}
+      </AppText>
       <View className="flex-1 rounded-2xl border border-dark-100 bg-dark-200">
         <FlatList
           data={deviceList}
@@ -150,13 +168,16 @@ export default function DeviceScreen() {
                 onPress={() => handleConnect(item)}
               >
                 <View>
-                  <Text className="font-medium text-white">
+                  <AppText variant="bodyStrong" className="text-white">
                     {getDeviceName(item, unnamedDevice)}
-                  </Text>
-                  <Text className="mt-1 text-xs text-light-300">{item.id}</Text>
+                  </AppText>
+                  <AppText variant="caption" className="mt-1 text-light-300">
+                    {item.id}
+                  </AppText>
                 </View>
                 <View className="items-end">
-                  <Text
+                  <AppText
+                    variant="caption"
                     className={`text-xs ${
                       isConnected ? "text-accent" : "text-light-300"
                     }`}
@@ -166,20 +187,20 @@ export default function DeviceScreen() {
                       : connectedDevice
                       ? t("device.unavailable")
                       : t("device.tapToConnect")}
-                  </Text>
+                  </AppText>
                 </View>
               </TouchableOpacity>
             );
           }}
           ListEmptyComponent={
             <View className="flex-1 items-center justify-center py-6">
-              <Text className="px-6 text-center text-sm text-light-300">
+              <AppText variant="body" className="px-6 text-center text-light-300">
                 {isScanning ? t("device.scanningHint") : t("device.noDevices")}
-              </Text>
+              </AppText>
             </View>
           }
         />
       </View>
-    </View>
+    </Screen>
   );
 }

@@ -1,7 +1,9 @@
 import React from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import { AppText } from "./ui/AppText";
 import { useUiLanguage } from "../lib/uiLanguage";
+import { uiTokens } from "../lib/uiTokens";
 import { EventLabel, NoCrashSubtype } from "../types/pilot";
 
 type Props = {
@@ -49,19 +51,25 @@ export function PilotLabelPicker({ value, onChange }: Props) {
 
   return (
     <View className="mt-3">
-      <Text className="mb-2 text-xs font-semibold uppercase tracking-wide text-light-300">
+      <AppText variant="metaLabel" className="mb-2 text-light-300">
         {t("label.title")}
-      </Text>
+      </AppText>
 
       <View className="flex-row flex-wrap gap-2">
         {topLevelOptions.map((option) => (
           <Pressable
             key={option.key}
-            className={`rounded-full border px-3 py-2 ${
+            className={`justify-center border ${
               isTopLevelSelected(value, option.key)
                 ? "border-accent bg-accent/20"
                 : "border-dark-100 bg-dark-100/40"
             }`}
+            style={{
+              minHeight: uiTokens.compactControlMinHeight,
+              paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+              paddingVertical: 8,
+              borderRadius: uiTokens.radius.pill,
+            }}
             onPress={() => {
               if (option.key === "crash") {
                 onChange({ kind: "crash" });
@@ -77,38 +85,52 @@ export function PilotLabelPicker({ value, onChange }: Props) {
                 kind: "no_crash",
                 subtype:
                   value?.kind === "no_crash" ? value.subtype : "unknown",
-              });
+                });
             }}
           >
-            <Text className="text-sm font-medium text-white">{option.label}</Text>
+            <AppText variant="button" className="text-center text-white">
+              {option.label}
+            </AppText>
           </Pressable>
         ))}
 
         <Pressable
-          className="rounded-full border border-dark-100 bg-dark-100/40 px-3 py-2"
+          className="justify-center border border-dark-100 bg-dark-100/40"
+          style={{
+            minHeight: uiTokens.compactControlMinHeight,
+            paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+            paddingVertical: 8,
+            borderRadius: uiTokens.radius.pill,
+          }}
           onPress={() => onChange(null)}
         >
-          <Text className="text-sm font-medium text-light-300">
+          <AppText variant="button" className="text-center text-light-300">
             {t("label.clear")}
-          </Text>
+          </AppText>
         </Pressable>
       </View>
 
       {value?.kind === "no_crash" && (
         <View className="mt-3">
-          <Text className="mb-2 text-xs font-semibold uppercase tracking-wide text-light-300">
+          <AppText variant="metaLabel" className="mb-2 text-light-300">
             {t("label.noCrashType")}
-          </Text>
+          </AppText>
 
           <View className="flex-row flex-wrap gap-2">
             {subtypeOptions.map((option) => (
               <Pressable
                 key={option.key}
-                className={`rounded-full border px-3 py-2 ${
+                className={`justify-center border ${
                   value.subtype === option.key
                     ? "border-emerald-400 bg-emerald-500/20"
                     : "border-dark-100 bg-dark-100/40"
                 }`}
+                style={{
+                  minHeight: uiTokens.compactControlMinHeight,
+                  paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+                  paddingVertical: 8,
+                  borderRadius: uiTokens.radius.pill,
+                }}
                 onPress={() =>
                   onChange({
                     kind: "no_crash",
@@ -116,7 +138,9 @@ export function PilotLabelPicker({ value, onChange }: Props) {
                   })
                 }
               >
-                <Text className="text-sm font-medium text-white">{option.label}</Text>
+                <AppText variant="button" className="text-center text-white">
+                  {option.label}
+                </AppText>
               </Pressable>
             ))}
           </View>

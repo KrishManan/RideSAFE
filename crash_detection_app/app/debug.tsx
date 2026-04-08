@@ -1,6 +1,9 @@
 import React from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
+import { AppText } from "../components/ui/AppText";
+import { Screen } from "../components/ui/Screen";
+import { uiTokens } from "../lib/uiTokens";
 import { useUiLanguage } from "../lib/uiLanguage";
 import { useCrash } from "../providers/CrashProvider";
 
@@ -30,85 +33,106 @@ export default function DebugScreen() {
   })();
 
   return (
-    <View className="flex-1 bg-dark-100 px-4 pt-10">
+    <Screen>
       <View className="mb-4">
-        <Text className="text-2xl font-semibold text-white">{t("debug.title")}</Text>
-        <Text className="mt-1 text-sm text-light-300">{t("debug.subtitle")}</Text>
+        <AppText variant="screenTitle" className="text-white">
+          {t("debug.title")}
+        </AppText>
+        <AppText variant="body" className="mt-2 text-light-300">
+          {t("debug.subtitle")}
+        </AppText>
       </View>
 
-      <View className="mb-4 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
-        <Text className="mb-2 text-xs uppercase tracking-wide text-light-300">
+      <View
+        className="mb-4 rounded-2xl border border-dark-100 bg-dark-200"
+        style={{ paddingHorizontal: uiTokens.cardPadding, paddingVertical: 14 }}
+      >
+        <AppText variant="meta" className="mb-2 text-light-300">
           {t("debug.language")}
-        </Text>
-        <Text className="mb-3 text-sm text-light-300">
+        </AppText>
+        <AppText variant="body" className="mb-3 text-light-300">
           {t("debug.languageHelp")}
-        </Text>
+        </AppText>
         <View className="flex-row gap-3">
           <Pressable
-            className={`rounded-full px-4 py-2 ${
+            className={`justify-center rounded-full px-4 ${
               uiLanguage === "en" ? "bg-accent" : "bg-dark-100"
             }`}
+            style={{ minHeight: uiTokens.compactControlMinHeight }}
             onPress={() => void setUiLanguage("en")}
           >
-            <Text className="font-medium text-white">{t("debug.english")}</Text>
+            <AppText variant="button" className="text-white">
+              {t("debug.english")}
+            </AppText>
           </Pressable>
           <Pressable
-            className={`rounded-full px-4 py-2 ${
+            className={`justify-center rounded-full px-4 ${
               uiLanguage === "zh" ? "bg-accent" : "bg-dark-100"
             }`}
+            style={{ minHeight: uiTokens.compactControlMinHeight }}
             onPress={() => void setUiLanguage("zh")}
           >
-            <Text className="font-medium text-white">{t("debug.chinese")}</Text>
+            <AppText variant="button" className="text-white">
+              {t("debug.chinese")}
+            </AppText>
           </Pressable>
         </View>
       </View>
 
-      <View className="mb-4 rounded-2xl border border-dark-100 bg-dark-200 px-4 py-3">
-        <Text className="mb-1 text-xs uppercase tracking-wide text-light-300">
+      <View
+        className="mb-4 rounded-2xl border border-dark-100 bg-dark-200"
+        style={{ paddingHorizontal: uiTokens.cardPadding, paddingVertical: 14 }}
+      >
+        <AppText variant="meta" className="mb-1 text-light-300">
           {t("debug.status")}
-        </Text>
-        <Text className="mb-1 text-sm text-white">{deviceStatus}</Text>
-        <Text className="text-xs text-light-300">
+        </AppText>
+        <AppText variant="body" className="mb-1 text-white">
+          {deviceStatus}
+        </AppText>
+        <AppText variant="caption" className="text-light-300">
           {t("debug.scanning")}: {isScanning ? t("debug.yes") : t("debug.no")} ·{" "}
           {t("debug.knownDevices")}: {Object.keys(devices).length}
-        </Text>
-        <Text className="mt-2 text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="mt-2 text-light-300">
           {t("debug.mode")}: {pilotModeEnabled ? t("debug.pilot") : t("debug.standard")}
-        </Text>
-        <Text className="text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="text-light-300">
           {t("debug.activeShift")}: {activeShift?.shiftId ?? t("debug.none")}
-        </Text>
-        <Text className="text-xs text-light-300">
+        </AppText>
+        <AppText variant="caption" className="text-light-300">
           {t("debug.storedSummaries")}: {completedShiftSummaries.length}
-        </Text>
+        </AppText>
       </View>
 
-      <Text className="mb-2 text-xs text-light-200">
+      <AppText variant="caption" className="mb-2 text-light-200">
         {t("debug.logs", { count: logLines.length })}
-      </Text>
+      </AppText>
 
       <View className="flex-1 rounded-2xl border border-dark-100 bg-black">
         <ScrollView className="p-3">
           {logLines.length === 0 ? (
-            <Text className="text-xs text-light-300">{t("debug.noLogs")}</Text>
+            <AppText variant="caption" className="text-light-300">
+              {t("debug.noLogs")}
+            </AppText>
           ) : (
             logLines.map((line, idx) => (
-              <Text
+              <AppText
                 key={idx}
-                className="mb-1 font-mono text-[11px] text-green-400"
+                variant="mono"
+                className="mb-1 text-green-400"
               >
                 {line}
-              </Text>
+              </AppText>
             ))
           )}
         </ScrollView>
       </View>
 
       <View className="mt-2">
-        <Text className="text-[10px] leading-4 text-light-300">
+        <AppText variant="caption" className="text-light-300">
           {t("debug.note")}
-        </Text>
+        </AppText>
       </View>
-    </View>
+    </Screen>
   );
 }

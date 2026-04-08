@@ -1,9 +1,12 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 
 import { PilotEventCard } from "../components/PilotEventCard";
+import { AppText } from "../components/ui/AppText";
+import { ScrollScreen } from "../components/ui/Screen";
 import { useUiLanguage } from "../lib/uiLanguage";
+import { uiTokens } from "../lib/uiTokens";
 import { useCrash } from "../providers/CrashProvider";
 import { EventLabel, ShiftSession } from "../types/pilot";
 
@@ -149,9 +152,9 @@ export default function PilotReviewScreen() {
   if (!shift) {
     return (
       <View className="flex-1 items-center justify-center bg-dark-100 px-6">
-        <Text className="text-center text-base text-light-200">
+        <AppText variant="body" className="text-center text-light-200">
           {t("review.none")}
-        </Text>
+        </AppText>
       </View>
     );
   }
@@ -167,79 +170,121 @@ export default function PilotReviewScreen() {
       : t("review.status.pending");
 
   return (
-    <ScrollView className="flex-1 bg-dark-100 px-4 pt-10">
+    <ScrollScreen>
       <View className="mb-6">
-        <Text className="text-2xl font-semibold text-white">{t("review.title")}</Text>
-        <Text className="mt-2 text-sm text-light-300">{t("review.subtitle")}</Text>
+        <AppText variant="screenTitle" className="text-white">
+          {t("review.title")}
+        </AppText>
+        <AppText variant="body" className="mt-2 text-light-300">
+          {t("review.subtitle")}
+        </AppText>
       </View>
 
-      <View className="mb-4 rounded-2xl border border-dark-100 bg-dark-200 p-4">
-        <Text className="text-xs uppercase tracking-wide text-light-300">
+      <View
+        className="mb-4 border border-dark-100 bg-dark-200"
+        style={{
+          borderRadius: uiTokens.radius.card,
+          padding: uiTokens.spacing.cardPadding,
+        }}
+      >
+        <AppText variant="metaLabel" className="text-light-300">
           {t("review.shiftStatus")}
-        </Text>
-        <Text className="mt-1 text-lg font-semibold text-white">
+        </AppText>
+        <AppText variant="sectionTitle" className="mt-1 text-white">
           {formattedShiftStatus}
-        </Text>
-        <Text className="mt-2 text-sm text-light-200">
+        </AppText>
+        <AppText variant="body" className="mt-2 text-light-200">
           {t("review.started")}: {new Date(shift.startedAt).toLocaleString()}
-        </Text>
-        <Text className="text-sm text-light-200">
+        </AppText>
+        <AppText variant="body" className="text-light-200">
           {t("review.ended")}:{" "}
           {shift.endedAt ? new Date(shift.endedAt).toLocaleString() : t("review.stillActive")}
-        </Text>
-        <Text className="mt-2 text-sm text-light-200">
+        </AppText>
+        <AppText variant="body" className="mt-2 text-light-200">
           {t("review.eventsSummary", {
             total: shift.eventCount,
             unlabeled: shift.unlabeledEventCount,
           })}
-        </Text>
+        </AppText>
       </View>
 
       <View className="mb-5 flex-row flex-wrap gap-3">
         <Pressable
-          className="rounded-full bg-accent px-4 py-3"
+          className="justify-center bg-accent"
+          style={{
+            minHeight: uiTokens.controlMinHeight,
+            paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+            paddingVertical: uiTokens.spacing.buttonVertical,
+            borderRadius: uiTokens.radius.pill,
+          }}
           onPress={handleFinalize}
         >
-          <Text className="text-sm font-semibold text-white">
+          <AppText variant="button" className="text-center text-white">
             {shift.status === "completed" ? t("review.backHome") : t("review.finish")}
-          </Text>
+          </AppText>
         </Pressable>
 
         {shift.status === "active" && (
           <Pressable
-            className="rounded-full bg-red-600/90 px-4 py-3"
+            className="justify-center bg-red-600/90"
+            style={{
+              minHeight: uiTokens.controlMinHeight,
+              paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+              paddingVertical: uiTokens.spacing.buttonVertical,
+              borderRadius: uiTokens.radius.pill,
+            }}
             onPress={handleEndShift}
           >
-            <Text className="text-sm font-semibold text-white">
+            <AppText variant="button" className="text-center text-white">
               {t("review.endShift")}
-            </Text>
+            </AppText>
           </Pressable>
         )}
 
         {shift.status !== "active" && (
           <Pressable
-            className="rounded-full border border-accent px-4 py-3"
+            className="justify-center border border-accent"
+            style={{
+              minHeight: uiTokens.controlMinHeight,
+              paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+              paddingVertical: uiTokens.spacing.buttonVertical,
+              borderRadius: uiTokens.radius.pill,
+            }}
             onPress={handleExport}
           >
-            <Text className="text-sm font-semibold text-white">
+            <AppText variant="button" className="text-center text-white">
               {t("review.export")}
-            </Text>
+            </AppText>
           </Pressable>
         )}
 
         <Pressable
-          className="rounded-full border border-dark-100 px-4 py-3"
+          className="justify-center border border-dark-100"
+          style={{
+            minHeight: uiTokens.controlMinHeight,
+            paddingHorizontal: uiTokens.spacing.buttonHorizontal,
+            paddingVertical: uiTokens.spacing.buttonVertical,
+            borderRadius: uiTokens.radius.pill,
+          }}
           onPress={() => router.push("../pilot-shifts")}
         >
-          <Text className="text-sm font-semibold text-light-100">
+          <AppText variant="button" className="text-center text-light-100">
             {t("review.shiftHistory")}
-          </Text>
+          </AppText>
         </Pressable>
       </View>
 
       {sortedEvents.length === 0 ? (
-        <View className="rounded-2xl border border-dark-100 bg-dark-200 p-5">
-          <Text className="text-sm text-light-200">{t("review.noEvents")}</Text>
+        <View
+          className="border border-dark-100 bg-dark-200"
+          style={{
+            borderRadius: uiTokens.radius.card,
+            padding: uiTokens.spacing.cardPadding,
+          }}
+        >
+          <AppText variant="body" className="text-light-200">
+            {t("review.noEvents")}
+          </AppText>
         </View>
       ) : (
         sortedEvents.map((event) => (
@@ -250,6 +295,6 @@ export default function PilotReviewScreen() {
           />
         ))
       )}
-    </ScrollView>
+    </ScrollScreen>
   );
 }
