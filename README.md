@@ -1,12 +1,22 @@
 <!-- File: ./README.md -->
 
+
+**Note: This repository is not complete, certain parts of the source code and more recent iterations of the PCB and CAD are not included due to an ongoing patent filing. This repository does include most of RideSAFE, but doesn't include the following:**
+- Recent ML model implementaions (as outlined here: [Improved ML Paper (PDF)](./Assets/Improved_Embedded_Crash_Detection_Research.pdf))
+- Version 3 of the RideSAFE PCB
+- Updated BOMs 
+- Updated Android app with pilot testing capabilities
+- Helmet integration CAD files
+
 # RideSAFE: Low-Power, Real-Time Helmet Crash Detection with On-Device ML and Bluetooth Low Energy Integration
 
 
 ![RideSAFE System Diagram](./Assets/System_Diagram.jpg)
 
+*Note that ML implementation represented above is outdated.*
+
 ## Abstract
-Urban delivery riders face high crash risk while relying on minimal protection beyond standard helmets. This project develops an integrated crash-detection system that combines embedded sensing, on-device AI, and a mobile application to detect crashes and automate emergency response. A custom ESP32-S3 PCB with a 6-axis IMU, and power path management continuously collects inertial data and runs a lightweight machine learning model trained to distinguish severe impact signatures from normal riding events. When the model flags a likely crash, the helmet transmits a Bluetooth Low Energy alert to a companion mobile app. The app prompts the rider to confirm their safety; if no response is received within ten seconds, it automatically initiates a call to a preconfigured emergency contact. Preliminary testing in simulated crash events and abrupt stops shows the feasibility of this system, demonstrating high reliability and low cost. The ML layer provides over 85% accuracy accuracy in testing, increasing to over 95% for high acceleration events. End-to-end alert latency from crash to phone notification remained under 200ms, battery life averages over 8 hours of continuous usage, and the system demonstrates significant impact resistance. RideSAFE's AI-enhanced safety layer for delivery workers and other vulnerable road users offers a cheap, easily integrated solution for large deployment for delivery drivers and other riders.
+Urban delivery riders face high crash risk while relying on minimal protection beyond standard helmets. This project develops an integrated crash-detection system that combines embedded sensing, on-device AI, and a mobile application to detect crashes and automate emergency response. A custom ESP32-S3 PCB with a 6-axis IMU, and power path management continuously collects inertial data and runs a lightweight machine learning model trained to distinguish severe impact signatures from normal riding events. When the model flags a likely crash, the helmet transmits a Bluetooth Low Energy alert to a companion mobile app. The app prompts the rider to confirm their safety; if no response is received within ten seconds, it automatically initiates a call to a preconfigured emergency contact. Preliminary testing in simulated crash events and abrupt stops shows the feasibility of this system, demonstrating high reliability and low cost. The ML layer provides over 85% accuracy accuracy in testing, increasing to over 95% for high acceleration events (These metrics are outdated, new training data and improved model architectures have improved performance). End-to-end alert latency from crash to phone notification remained under 200ms, battery life averages over 12 hours of continuous usage, and the system demonstrates significant impact resistance. RideSAFE's AI-enhanced safety layer for delivery workers and other vulnerable road users offers a cheap, easily integrated solution for large deployment for delivery drivers and other riders.
 
 ## What RideSAFE Does (End-to-End)
 1. **Helmet/PCB senses motion** using an IMU and runs a lightweight crash model + thresholds.
@@ -23,6 +33,7 @@ Urban delivery riders face high crash risk while relying on minimal protection b
 - **[Images/](./Images/)** — diagrams and figures used in documentation/posters.
 
 ### Research Paper
+**[Improved ML Paper (PDF)](./Assets/Improved_Embedded_Crash_Detection_Research.pdf)**
 **[Research Paper (PDF)](./Assets/RideSAFE_Research_Paper.pdf)**
 
 ## Quick Start
@@ -35,11 +46,6 @@ See **[helmet_code/README.md](./helmet_code/README.md)** for the different firmw
 ### 3) Hardware + Enclosures
 - PCB manufacturing outputs: **[crash_detection_pcb/README.md](./crash_detection_pcb/README.md)**
 - Printables & mounts: **[3D_models/README.md](./3D_models/README.md)**
-
-## Results Snapshot (From Testing)
-- ML layer: **85%+ overall**, **95%+** on high-acceleration events (testing).
-- End-to-end crash → phone notification: **< 200 ms**.
-- Battery life: **8+ hours** continuous usage.
 
 ## Safety Note
 RideSAFE is a research/engineering prototype and **not** a certified safety device. Do not rely on it as the sole safety mechanism.
