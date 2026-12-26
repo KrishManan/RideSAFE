@@ -18,9 +18,11 @@ import {
   PermissionsAndroid,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   View,
 } from "react-native";
+import { useUiLanguage } from "../lib/uiLanguage";
 import {
   BleManager,
   Characteristic,
@@ -345,6 +347,7 @@ function buildGpsSmsParts(loc: SavedLocation | null): { locMsg: string; mapsMsg:
 export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { t } = useUiLanguage();
   const [isScanning, setIsScanning] = useState(false);
   const [devices, setDevices] = useState<DeviceMap>({});
   const [connectedDevice, setConnectedDevice] = useState<Device | null>(null);
@@ -2139,33 +2142,40 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
       {children}
 
       <Modal visible={crashPromptVisible} transparent animationType="fade">
-        <View className="flex-1 items-center justify-center rounded-2xl bg-black/70 px-6 pt-12">
-          <View className="w-full rounded-3xl bg-dark-200 border border-dark-100 p-6">
+        <ScrollView
+          className="flex-1 bg-black/70"
+          contentContainerStyle={{
+            flexGrow: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+        >
+          <View className="w-full max-w-[420px] rounded-3xl bg-dark-200 border border-dark-100 p-5">
             <Text className="text-white text-2xl font-extrabold text-center">
-              CRASH DETECTED
+              {t("crash.title")}
             </Text>
 
             <Text className="text-light-200 text-base text-center mt-3">
-              Are you OK? If you don’t respond, RideSAFE will contact your
-              emergency number.
+              {t("crash.message")}
             </Text>
 
-            <View className="flex-row gap-3 mt-6">
+            <View className="gap-3 mt-6">
               <Pressable
-                className="flex-1 rounded-2xl py-4 items-center justify-center bg-emerald-500"
+                className="w-full min-h-[56px] rounded-2xl px-3 py-3 justify-center bg-emerald-500"
                 onPress={() => void userSaidOk()}
               >
-                <Text className="text-white text-lg font-extrabold">
-                  YES — I’M OK
+                <Text className="text-white text-lg font-extrabold text-center">
+                  {t("crash.ok")}
                 </Text>
               </Pressable>
 
               <Pressable
-                className="flex-1 rounded-2xl py-4 items-center justify-center bg-red-600"
+                className="w-full min-h-[56px] rounded-2xl px-3 py-3 justify-center bg-red-600"
                 onPress={() => void userSaidNotOk()}
               >
-                <Text className="text-white text-lg font-extrabold">
-                  NO — GET HELP
+                <Text className="text-white text-lg font-extrabold text-center">
+                  {t("crash.help")}
                 </Text>
               </Pressable>
             </View>
@@ -2174,10 +2184,10 @@ export const CrashProvider: React.FC<{ children: React.ReactNode }> = ({
               className="mt-4 py-3 items-center justify-center"
               onPress={() => void userSaidOk()}
             >
-              <Text className="text-light-300 underline">Dismiss (I’m OK)</Text>
+              <Text className="text-light-300 underline text-center">{t("crash.dismiss")}</Text>
             </Pressable>
           </View>
-        </View>
+        </ScrollView>
       </Modal>
     </CrashContext.Provider>
   );

@@ -14,6 +14,12 @@ const STORAGE_KEY = "ridesafe_ui_language_v1";
 
 const translations: Record<UILanguage, Record<string, string>> = {
   en: {
+    "crash.title": "CRASH DETECTED",
+    "crash.message": "Are you OK? If you don't respond, RideSAFE will contact your emergency number.",
+    "crash.ok": "Yes, I'm OK",
+    "crash.help": "No, get help",
+    "crash.dismiss": "Dismiss (I'm OK)",
+
     "tab.home": "Home",
     "tab.device": "Device",
     "tab.emergency": "Emergency",
@@ -219,6 +225,12 @@ const translations: Record<UILanguage, Record<string, string>> = {
     "label.unknown": "Unknown",
   },
   zh: {
+    "crash.title": "检测到碰撞",
+    "crash.message": "你还好吗？如果你没有回应，RideSAFE 将联系你的紧急联系人。",
+    "crash.ok": "我没事",
+    "crash.help": "我需要帮助",
+    "crash.dismiss": "关闭（我没事）",
+
     "tab.home": "首页",
     "tab.device": "设备",
     "tab.emergency": "紧急设置",
