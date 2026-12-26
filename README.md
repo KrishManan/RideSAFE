@@ -30,9 +30,9 @@ Urban delivery riders face high crash risk while relying on minimal protection b
 - **[3D_models/](./3D_models/)** — 3D-printable enclosures, mounts, display stand, attachment mechanisms.
 - **[Images/](./Images/)** — diagrams and figures used in documentation/posters.
 
-### Research Paper
-**[Improved ML Paper (PDF)](./Assets/Improved_Embedded_Crash_Detection_Research.pdf)**
-**[Research Paper (PDF)](./Assets/RideSAFE_Research_Paper.pdf)**
+### Research Papers
+- **[Improved ML Paper (PDF)](./Assets/Improved_Embedded_Crash_Detection_Research.pdf)**
+- **[Research Paper (PDF)](./Assets/RideSAFE_Research_Paper.pdf)**
 
 ## Quick Start
 ### 1) Run the Mobile App
