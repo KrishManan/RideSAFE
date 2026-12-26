@@ -13,8 +13,6 @@
 
 ![RideSAFE System Diagram](./Assets/System_Diagram.jpg)
 
-*Note that ML implementation represented above is outdated.*
-
 ## Abstract
 Urban delivery riders face high crash risk while relying on minimal protection beyond standard helmets. This project develops an integrated crash-detection system that combines embedded sensing, on-device AI, and a mobile application to detect crashes and automate emergency response. A custom ESP32-S3 PCB with a 6-axis IMU, and power path management continuously collects inertial data and runs a lightweight machine learning model trained to distinguish severe impact signatures from normal riding events. When the model flags a likely crash, the helmet transmits a Bluetooth Low Energy alert to a companion mobile app. The app prompts the rider to confirm their safety; if no response is received within ten seconds, it automatically initiates a call to a preconfigured emergency contact. Preliminary testing in simulated crash events and abrupt stops shows the feasibility of this system, demonstrating high reliability and low cost. The ML layer provides over 85% accuracy accuracy in testing, increasing to over 95% for high acceleration events (These metrics are outdated, new training data and improved model architectures have improved performance). End-to-end alert latency from crash to phone notification remained under 200ms, battery life averages over 12 hours of continuous usage, and the system demonstrates significant impact resistance. RideSAFE's AI-enhanced safety layer for delivery workers and other vulnerable road users offers a cheap, easily integrated solution for large deployment for delivery drivers and other riders.
 
